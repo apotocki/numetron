@@ -94,4 +94,88 @@ void test_fancy_print_min_digits()
     CHECK_EQUAL(print(12345, 16, 4, 2), "0x3039"); // longer than min_digits: unchanged
 }
 
+void test_float_from_string()
+{
+    constexpr uint64_t none = ~uint64_t{ 0 };
+    auto f64 = [](std::string_view t) { auto b = float_bits_from_string(t, 11, 52); return b ? *b : none; };
+    auto f32 = [](std::string_view t) { auto b = float_bits_from_string(t, 8, 23); return b ? *b : none; };
+    auto f16 = [](std::string_view t) { auto b = float_bits_from_string(t, 5, 10); return b ? *b : none; };
+    auto d = [](double v) { return std::bit_cast<uint64_t>(v); };
+    auto f = [](float v) { return static_cast<uint64_t>(std::bit_cast<uint32_t>(v)); };
+
+    // the compiler's literals are correctly rounded: the same bits
+    CHECK_EQUAL(f64("1"), d(1.0));
+    CHECK_EQUAL(f64("0.1"), d(0.1));
+    CHECK_EQUAL(f64("-2.5e-3"), d(-2.5e-3));
+    CHECK_EQUAL(f64("1e23"), d(1e23));
+    CHECK_EQUAL(f64("123456789012345678901234567890"), d(123456789012345678901234567890.0));
+    CHECK_EQUAL(f64("1.7976931348623157e308"), d(1.7976931348623157e308)); // the largest
+    CHECK_EQUAL(f64("2.2250738585072011e-308"), d(2.2250738585072011e-308)); // about the least normal
+    CHECK_EQUAL(f64("2.2250738585072014e-308"), d(2.2250738585072014e-308));
+    CHECK_EQUAL(f64("4.9e-324"), uint64_t{ 1 }); // the least subnormal
+    CHECK_EQUAL(f64("2.4703282292062328e-324"), uint64_t{ 1 }); // just above its half: up
+    CHECK_EQUAL(f64("2.4703282292062327e-324"), uint64_t{ 0 }); // just below: a zero
+    CHECK_EQUAL(f64("1e-400"), uint64_t{ 0 });
+    CHECK_EQUAL(f64("-1e-400"), d(-0.0));
+    CHECK_EQUAL(f64("9007199254740993"), d(9007199254740992.0)); // 2^53 + 1: a tie, to even
+    CHECK_EQUAL(f64("9007199254740995"), d(9007199254740996.0));
+    CHECK_EQUAL(f32("0.1"), f(0.1f));
+    CHECK_EQUAL(f32("3.4028235e38"), f(3.4028235e38f));
+    CHECK_EQUAL(f32("1e-45"), uint64_t{ 1 });
+    CHECK_EQUAL(f32("1.17549435e-38"), f(1.17549435e-38f));
+    CHECK_EQUAL(f32("16777217"), f(16777216.0f)); // 2^24 + 1: a tie, to even
+    CHECK_EQUAL(f16("1"), uint64_t{ 0x3C00 });
+    CHECK_EQUAL(f16("0.1"), uint64_t{ 0x2E66 });
+    CHECK_EQUAL(f16("65504"), uint64_t{ 0x7BFF }); // the largest
+    CHECK_EQUAL(f16("65519"), uint64_t{ 0x7BFF });
+    CHECK_EQUAL(f16("6e-8"), uint64_t{ 0x0001 }); // the least subnormal (5.96e-8)
+    CHECK_EQUAL(f16("6.103515625e-5"), uint64_t{ 0x0400 }); // the least normal
+
+    // beyond the largest finite: no value (not an infinity)
+    CHECK_EQUAL(f64("1.8e308"), none);
+    CHECK_EQUAL(f64("1e400"), none);
+    CHECK_EQUAL(f32("3.5e38"), none);
+    CHECK_EQUAL(f16("65520"), none); // a tie of 65504 and 65536: to even is up, beyond
+    CHECK_EQUAL(f16("1e5"), none);
+
+    // the forms
+    CHECK_EQUAL(f64(".5"), d(0.5));
+    CHECK_EQUAL(f64("5."), d(5.0));
+    CHECK_EQUAL(f64("+1E+0"), d(1.0));
+    CHECK_EQUAL(f64(" 1.5 "), d(1.5));
+    CHECK_EQUAL(f64("-0"), d(-0.0));
+    CHECK_EQUAL(f64("0e999999999"), d(0.0));
+    CHECK_EQUAL(f64("1" + std::string(1000, '0') + "e-1000"), d(1.0)); // past 800 digits
+    CHECK_EQUAL(f64("0." + std::string(1000, '0') + "1e1001"), d(1.0));
+    for (std::string_view bad : { "", " ", ".", "-", "e5", "1e", "1e+", "1.2.3", "0x10", "1e+-2", "--1", "1 2", "inf1", "+-1" }) {
+        CHECK_EQUAL(f64(bad), none);
+    }
+
+    // the non-finite ones, as to_general_string writes them (any case)
+    CHECK_EQUAL(f64("inf"), d(std::numeric_limits<double>::infinity()));
+    CHECK_EQUAL(f64("-inf"), d(-std::numeric_limits<double>::infinity()));
+    CHECK_EQUAL(f64("Infinity"), d(std::numeric_limits<double>::infinity()));
+    CHECK_EQUAL(f64("NaN"), uint64_t{ 0x7FF8000000000000 });
+    CHECK_EQUAL(f64("-nan"), uint64_t{ 0xFFF8000000000000 });
+    CHECK_EQUAL(f16("-inf"), uint64_t{ 0xFC00 });
+    CHECK_EQUAL(f16("NaN"), uint64_t{ 0x7E00 });
+
+    // to_general_string reads back to the same value
+    for (double v : { 0.1, 1.5, -1e-7, 6.02214076e23, 5e-324, 1.7976931348623157e308, 123.456, 1e15, 1e16 }) {
+        CHECK_EQUAL(f64(to_general_string(v)), d(v));
+    }
+    for (float v : { 0.1f, 3.4028235e38f, 1e-45f, 16777216.0f, -2.5f }) {
+        CHECK_EQUAL(f32(to_general_string(v)), f(v));
+    }
+    for (uint16_t b : { uint16_t{ 0x3C00 }, uint16_t{ 0x2E66 }, uint16_t{ 0x7BFF }, uint16_t{ 0x0001 }, uint16_t{ 0x8400 } }) {
+        CHECK_EQUAL(f16(to_general_string(float16::from_bits(b))), uint64_t{ b });
+        CHECK_EQUAL(f16(to_general_string(float16::from_bits(b), decimal_shortest_mode::native)), uint64_t{ b });
+    }
+
+    CHECK(from_general_string<double>("0.25") == 0.25);
+    CHECK(from_general_string<float>("0.25") == 0.25f);
+    CHECK(from_general_string<float16>("0.25")->to_bits() == 0x3400);
+    CHECK(!from_general_string<double>("x").has_value());
+}
+
 }

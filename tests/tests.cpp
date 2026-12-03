@@ -60,6 +60,7 @@ TEST(NumetronTest, float16_floating_point_three_way_comparison_derived_operators
 TEST(NumetronTest, hex_float_string) { test_hex_float_string(); }
 TEST(NumetronTest, general_string) { test_general_string(); }
 TEST(NumetronTest, fancy_print_min_digits) { test_fancy_print_min_digits(); }
+TEST(NumetronTest, float_from_string) { test_float_from_string(); }
 
 TEST(NumetronTest, basic_integer) { basic_integer_test0(); }
 TEST(NumetronTest, basic_decimal) { basic_decimal_test0(); }
