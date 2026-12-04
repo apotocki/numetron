@@ -178,4 +178,92 @@ void test_float_from_string()
     CHECK(!from_general_string<double>("x").has_value());
 }
 
+void test_float_from_hex_string()
+{
+    constexpr uint64_t none = ~uint64_t{ 0 };
+    auto f64 = [](std::string_view t) { auto b = float_bits_from_hex_string(t, 11, 52); return b ? *b : none; };
+    auto f32 = [](std::string_view t) { auto b = float_bits_from_hex_string(t, 8, 23); return b ? *b : none; };
+    auto f16 = [](std::string_view t) { auto b = float_bits_from_hex_string(t, 5, 10); return b ? *b : none; };
+    auto d = [](double v) { return std::bit_cast<uint64_t>(v); };
+    auto f = [](float v) { return static_cast<uint64_t>(std::bit_cast<uint32_t>(v)); };
+
+    CHECK_EQUAL(f64("0x1p+0"), d(1.0));
+    CHECK_EQUAL(f64("0x1.8p+1"), d(3.0));
+    CHECK_EQUAL(f64("-0x1p-1"), d(-0.5));
+    CHECK_EQUAL(f64("0x1.999999999999Ap-4"), d(0.1));
+    CHECK_EQUAL(f64("0x1.999999999999ap-4"), d(0.1));
+    CHECK_EQUAL(f64("0x0p+0"), d(0.0));
+    CHECK_EQUAL(f64("-0x0p+0"), d(-0.0));
+    CHECK_EQUAL(f64("0x0.0000000000001p-1022"), uint64_t{ 1 }); // the least subnormal
+    CHECK_EQUAL(f32("0x1.99999Ap-4"), f(0.1f));
+    CHECK_EQUAL(f32("0x1.FFFFFEp+127"), uint64_t{ 0x7F7FFFFF }); // the largest
+    CHECK_EQUAL(f32("0x1p-126"), uint64_t{ 0x00800000 }); // the least normal
+    CHECK_EQUAL(f32("0x1p-149"), uint64_t{ 1 }); // the least subnormal
+    CHECK_EQUAL(f16("0x1.FFCp+15"), uint64_t{ 0x7BFF }); // the largest, 65504
+    CHECK_EQUAL(f16("0x0.004p-14"), uint64_t{ 0x0001 }); // the least subnormal
+
+    // more digits than the type keeps: to nearest, ties to even
+    CHECK_EQUAL(f32("0x1.000001p+0"), uint64_t{ 0x3F800000 }); // 1 + half an ulp: a tie, to even (down)
+    CHECK_EQUAL(f32("0x1.000003p+0"), uint64_t{ 0x3F800002 }); // a tie, to even (up)
+    CHECK_EQUAL(f32("0x1.0000010000000001p+0"), uint64_t{ 0x3F800001 }); // above the tie (a digit past 60 bits)
+    CHECK_EQUAL(f16("0x1.002p+0"), uint64_t{ 0x3C00 });
+    CHECK_EQUAL(f16("0x1.006p+0"), uint64_t{ 0x3C02 });
+    CHECK_EQUAL(f32("0x1p-150"), uint64_t{ 0 }); // half the least subnormal: to even, a zero
+    CHECK_EQUAL(f32("0x1.0000000001p-150"), uint64_t{ 1 });
+    CHECK_EQUAL(f32("-0x1p-200"), uint64_t{ 0x80000000 }); // a signed zero
+    CHECK_EQUAL(f32("0x0.FFFFFFp-126"), uint64_t{ 0x00800000 }); // a subnormal rounded up to the least normal
+    CHECK_EQUAL(f64("0x1p-1075"), uint64_t{ 0 });
+    CHECK_EQUAL(f64("0x1p-1074"), uint64_t{ 1 });
+
+    // beyond the largest finite: no value (not an infinity)
+    CHECK_EQUAL(f16("0x1.FFEp+15"), none); // a tie of the largest and 2^16: to even is up, beyond
+    CHECK_EQUAL(f16("0x1p+16"), none);
+    CHECK_EQUAL(f32("0x1p+128"), none);
+    CHECK_EQUAL(f64("0x1p+1024"), none);
+    CHECK_EQUAL(f64("0x1p+999999999"), none);
+    CHECK_EQUAL(f64("0x1p-999999999"), uint64_t{ 0 });
+
+    // the forms
+    CHECK_EQUAL(f64("0X1P0"), d(1.0));
+    CHECK_EQUAL(f64("1.8p1"), d(3.0)); // no "0x"
+    CHECK_EQUAL(f64("0x1.8"), d(1.5)); // no exponent
+    CHECK_EQUAL(f64("0x.8p1"), d(1.0));
+    CHECK_EQUAL(f64("0x1."), d(1.0));
+    CHECK_EQUAL(f64(" 0x10 "), d(16.0));
+    CHECK_EQUAL(f64("+0x1p+0"), d(1.0));
+    CHECK_EQUAL(f64("1e5"), d(485.0)); // "e" is a digit here
+    CHECK_EQUAL(f64("0x" + std::string(300, '0') + "1p+0"), d(1.0));
+    CHECK_EQUAL(f64("0x0." + std::string(1000, '0') + "1p+4004"), d(1.0));
+    CHECK_EQUAL(f64("0x1" + std::string(100, '0') + "p-400"), d(1.0)); // digits past 60 bits
+    for (std::string_view bad : { "", " ", "0x", "0x.", ".", "-", "0xp1", "0x1p", "0x1p+", "0x1p+-1", "0x1.8.0", "0x1g",
+                                  "0x1p1.5", "--0x1", "0x1 p1", "inf1", "0x-1", "0x0x1", "p1" }) {
+        CHECK_EQUAL(f64(bad), none);
+    }
+
+    // the non-finite ones, as to_hex_float_string writes them (any case)
+    CHECK_EQUAL(f32("inf"), uint64_t{ 0x7F800000 });
+    CHECK_EQUAL(f32("-inf"), uint64_t{ 0xFF800000 });
+    CHECK_EQUAL(f32("-NaN"), uint64_t{ 0xFFC00000 });
+    CHECK_EQUAL(f16("NaN"), uint64_t{ 0x7E00 });
+
+    // to_hex_float_string reads back to the same value: every float16 but the NaNs (read back as the quiet one)
+    for (uint32_t b = 0; b < 0x10000; ++b) {
+        float16 const v = float16::from_bits(static_cast<uint16_t>(b));
+        if ((b & 0x7C00) == 0x7C00 && (b & 0x3FF)) continue;
+        CHECK_EQUAL(f16(to_hex_float_string(v)), uint64_t{ b });
+        CHECK_EQUAL(f16(to_hex_float_string(v, false)), uint64_t{ b });
+    }
+    for (float v : { 0.1f, 3.4028235e38f, 1e-45f, 1.17549435e-38f, 16777216.0f, -2.5f, -0.0f }) {
+        CHECK_EQUAL(f32(to_hex_float_string(v)), f(v));
+    }
+    for (double v : { 0.1, 1.5, -1e-7, 6.02214076e23, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, -0.0 }) {
+        CHECK_EQUAL(f64(to_hex_float_string(v)), d(v));
+    }
+
+    CHECK(from_hex_float_string<double>("0x1.8p+1") == 3.0);
+    CHECK(from_hex_float_string<float>("0x1p-2") == 0.25f);
+    CHECK(from_hex_float_string<float16>("0x1p-2")->to_bits() == 0x3400);
+    CHECK(!from_hex_float_string<double>("x").has_value());
+}
+
 }

@@ -25,6 +25,7 @@
 // Non-finite values are "inf", "-inf" and "NaN" in both (Rust's spelling).
 // And back: float_bits_from_string / from_general_string - a decimal text to the value, correctly rounded (no C runtime's
 // strtod / from_chars: their availability and results differ between the platforms, and they have no float16).
+// float_bits_from_hex_string - the "%a" text to the value, rounded the same way.
 
 namespace numetron {
 
@@ -290,6 +291,103 @@ inline std::optional<uint64_t> float_bits_from_string(std::string_view text, int
     return sign_bit | (exp_field << mant_bits) | mant;
 }
 
+// The bits of the IEEE 754 binary value (exp_bits / mant_bits as float_bits_from_string's) of a hexadecimal text - the
+// C99 "%a" form to_hex_float_string writes, read back - rounded to nearest, ties to even (more hex digits than the type
+// keeps). The text (surrounding spaces ignored): [+|-] [0x|0X] hexdigits [. [hexdigits]] | [+|-] [0x|0X] . hexdigits,
+// then [p|P [+|-] digits] (a binary exponent, decimal; none - 0); or [+|-] inf | infinity | nan in any case, as
+// float_bits_from_string. nullopt - not such a text, or a finite value rounding beyond the type's largest one. A value
+// below the least subnormal rounds to a signed zero.
+inline std::optional<uint64_t> float_bits_from_hex_string(std::string_view text, int exp_bits, int mant_bits)
+{
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
+
+    bool negative = false;
+    if (!text.empty() && (text.front() == '+' || text.front() == '-')) {
+        negative = text.front() == '-';
+        text.remove_prefix(1);
+    }
+    uint64_t const sign_bit = uint64_t{ negative ? 1u : 0u } << (exp_bits + mant_bits);
+    uint64_t const exp_all_ones = (uint64_t{ 1 } << exp_bits) - 1;
+    if (detail::equals_ignoring_case(text, "inf") || detail::equals_ignoring_case(text, "infinity")) {
+        return sign_bit | (exp_all_ones << mant_bits);
+    }
+    if (detail::equals_ignoring_case(text, "nan")) {
+        return sign_bit | (exp_all_ones << mant_bits) | (uint64_t{ 1 } << (mant_bits - 1));
+    }
+    if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) text.remove_prefix(2);
+
+    auto hex_digit = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+
+    // value = m * 2^e2: the digits while m has room for the next one (below 2^60), the rest only tell whether something
+    // nonzero was cut (sticky: the rounding knows it isn't a tie)
+    uint64_t m = 0;
+    int64_t e2 = 0;
+    bool sticky = false;
+    size_t pos = 0, int_digits = 0, frac_digits = 0;
+    for (int d; pos < text.size() && (d = hex_digit(text[pos])) >= 0; ++pos, ++int_digits) {
+        if (m < (uint64_t{ 1 } << 60)) m = m * 16 + static_cast<uint64_t>(d);
+        else { e2 += 4; sticky = sticky || d; }
+    }
+    if (pos < text.size() && text[pos] == '.') {
+        ++pos;
+        for (int d; pos < text.size() && (d = hex_digit(text[pos])) >= 0; ++pos, ++frac_digits) {
+            if (m < (uint64_t{ 1 } << 60)) { m = m * 16 + static_cast<uint64_t>(d); e2 -= 4; }
+            else sticky = sticky || d;
+        }
+    }
+    if (!int_digits && !frac_digits) return std::nullopt;
+    if (pos < text.size() && (text[pos] == 'p' || text[pos] == 'P')) {
+        ++pos;
+        bool exp_negative = false;
+        if (pos < text.size() && (text[pos] == '+' || text[pos] == '-')) exp_negative = text[pos++] == '-';
+        size_t const exp_begin = pos;
+        int64_t e = 0;
+        for (; pos < text.size() && text[pos] >= '0' && text[pos] <= '9'; ++pos) {
+            if (e < 1000000) e = e * 10 + (text[pos] - '0'); // further on the value is a zero or too large anyway
+        }
+        if (pos == exp_begin) return std::nullopt;
+        e2 += exp_negative ? -e : e;
+    }
+    if (pos != text.size()) return std::nullopt;
+    if (!m) return sign_bit; // a zero
+
+    int const p = mant_bits + 1; // the precision with the hidden bit
+    int64_t const bias = (int64_t{ 1 } << (exp_bits - 1)) - 1;
+    int64_t const emin = 1 - bias;
+    int64_t const top = e2 + static_cast<int64_t>(std::bit_width(m)) - 1; // 2^top <= value < 2^(top + 1)
+    if (top > bias) return std::nullopt; // at least 2^(emax + 1)
+    int64_t lsb = (std::max)(top, emin) - (p - 1); // the weight of the result's last bit: a subnormal keeps emin's
+
+    uint64_t qv;
+    int64_t const shift = lsb - e2;
+    if (shift <= 0) {
+        qv = m << static_cast<unsigned>(-shift); // exact: at most p bits
+    } else if (shift > 64) {
+        qv = 0; // below half of the last bit: m < 2^64 <= 2^(shift - 1)
+    } else {
+        uint64_t const mask = shift == 64 ? ~uint64_t{ 0 } : (uint64_t{ 1 } << shift) - 1;
+        uint64_t const rem = m & mask, half = uint64_t{ 1 } << (shift - 1);
+        qv = shift == 64 ? 0 : m >> shift;
+        if (rem > half || (rem == half && (sticky || (qv & 1)))) ++qv; // to nearest, ties to even
+    }
+    if (qv == (uint64_t{ 1 } << p)) { qv >>= 1; ++lsb; }
+
+    uint64_t const hidden = uint64_t{ 1 } << (p - 1);
+    uint64_t exp_field = 0, mant = qv;
+    if (qv >= hidden) { // a normal one (a subnormal rounded up to the least normal too)
+        exp_field = static_cast<uint64_t>(lsb + (p - 1) + bias);
+        mant = qv - hidden;
+    }
+    if (exp_field >= exp_all_ones) return std::nullopt; // beyond the largest finite
+    return sign_bit | (exp_field << mant_bits) | mant;
+}
+
 // float_bits_from_string as a value of the type
 template <typename T>
 requires(std::is_same_v<T, float16> || std::is_same_v<T, float> || std::is_same_v<T, double>)
@@ -305,6 +403,26 @@ inline std::optional<T> from_general_string(std::string_view text)
         return std::bit_cast<float>(static_cast<uint32_t>(*bits));
     } else {
         auto bits = float_bits_from_string(text, 11, 52);
+        if (!bits) return std::nullopt;
+        return std::bit_cast<double>(*bits);
+    }
+}
+
+// float_bits_from_hex_string as a value of the type
+template <typename T>
+requires(std::is_same_v<T, float16> || std::is_same_v<T, float> || std::is_same_v<T, double>)
+inline std::optional<T> from_hex_float_string(std::string_view text)
+{
+    if constexpr (std::is_same_v<T, float16>) {
+        auto bits = float_bits_from_hex_string(text, 5, 10);
+        if (!bits) return std::nullopt;
+        return float16::from_bits(static_cast<uint16_t>(*bits));
+    } else if constexpr (std::is_same_v<T, float>) {
+        auto bits = float_bits_from_hex_string(text, 8, 23);
+        if (!bits) return std::nullopt;
+        return std::bit_cast<float>(static_cast<uint32_t>(*bits));
+    } else {
+        auto bits = float_bits_from_hex_string(text, 11, 52);
         if (!bits) return std::nullopt;
         return std::bit_cast<double>(*bits);
     }

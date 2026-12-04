@@ -76,4 +76,5 @@ void test_hex_float_string();
 void test_general_string();
 void test_fancy_print_min_digits();
 void test_float_from_string();
+void test_float_from_hex_string();
 }
