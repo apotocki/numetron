@@ -51,6 +51,9 @@
     <ClInclude Include="..\include\numetron\integer_view_arithmetic.hpp">
       <Filter>numetron</Filter>
     </ClInclude>
+    <ClInclude Include="..\include\numetron\modular.hpp">
+      <Filter>numetron</Filter>
+    </ClInclude>
     <ClInclude Include="..\include\numetron\limb_arithmetic.hpp">
       <Filter>numetron</Filter>
     </ClInclude>
@@ -135,6 +138,9 @@
       <Filter>tests</Filter>
     </ClCompile>
     <ClCompile Include="..\tests\udiv_test.cpp">
+      <Filter>tests</Filter>
+    </ClCompile>
+    <ClCompile Include="..\tests\modular_test.cpp">
       <Filter>tests</Filter>
     </ClCompile>
     <ClCompile Include="..\tests\assign_mul_test.cpp">

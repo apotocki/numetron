@@ -35,6 +35,7 @@
     <ClInclude Include="..\include\numetron\float_format.hpp" />
     <ClInclude Include="..\include\numetron\integer_view.hpp" />
     <ClInclude Include="..\include\numetron\integer_view_arithmetic.hpp" />
+    <ClInclude Include="..\include\numetron\modular.hpp" />
     <ClInclude Include="..\include\numetron\limbs_from_decimal_string.hpp" />
     <ClInclude Include="..\include\numetron\limbs_from_integral.hpp" />
     <ClInclude Include="..\include\numetron\limbs_from_string.hpp" />
@@ -93,6 +94,7 @@
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
     </ClCompile>
+    <ClCompile Include="..\tests\modular_test.cpp" />
     <ClCompile Include="..\tests\udiv_test.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">false</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">false</ExcludedFromBuild>

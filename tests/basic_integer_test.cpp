@@ -292,6 +292,13 @@ void basic_integer_test0()
 
     //val1 = pow(val1, 0);
     //CHECK_EQUAL((int)val1, 1);
+
+    // opposite signs with equal leading limbs: the result is shorter than the operands, and its
+    // size counted the stripped limbs (garbage on top: -(2^64 + 1) + (2^64 + 4) gave 2^127 + 3)
+    CHECK_EQUAL(bint_t{ "-18446744073709551617" } + bint_t{ "18446744073709551620" }, 3);
+    CHECK_EQUAL(bint_t{ "18446744073709551620" } - bint_t{ "18446744073709551617" }, 3);
+    CHECK_EQUAL(bint_t{ "0x5000000000000000000000000000000007" } - bint_t{ "0x5000000000000000000000000000000009" }, -2);
+    CHECK_EQUAL(bint_t{ "0x50000000000000000100000000000000000" } - bint_t{ "0x50000000000000000000000000000000001" }, bint_t{ "0xfffffffffffffffff" }); // 2^68 - 1: two limbs left of three
 }
 
 //void mp_mul_test()

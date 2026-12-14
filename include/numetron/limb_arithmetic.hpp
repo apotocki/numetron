@@ -181,6 +181,9 @@ requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_
                 rlimbs = rlimbs.first(rlimbs.size() - 1);
             }
             do_swap = last_l < last_r;
+            // the result has at most the limbs left after the stripping: the stripped ones are
+            // not written, and counting them would leave garbage limbs on top of the result
+            maxargsz = llimbs.size() + 1;
         }
 
         get<1>(result) = get<2>(result) = maxargsz;

@@ -67,6 +67,7 @@ TEST(NumetronTest, basic_integer) { basic_integer_test0(); }
 TEST(NumetronTest, basic_decimal) { basic_decimal_test0(); }
 TEST(NumetronTest, compile_time) { ct_test(); }
 TEST(NumetronTest, udiv) { udiv_test(); }
+TEST(NumetronTest, modular) { modular_test(); }
 TEST(NumetronTest, assign_mul) { assign_mul_test(); }
 TEST(NumetronTest, assign_mul_no_realloc) { assign_mul_no_realloc_test(); }
 TEST(NumetronTest, mul_shapes) { mul_shapes_test(); }

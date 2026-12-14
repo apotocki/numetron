@@ -38,6 +38,7 @@ void mul_test();
 void mpn_mul_test();
 void mul_shapes_test();
 void udiv_test();
+void modular_test();
 void assign_mul_test();
 void assign_mul_no_realloc_test();
 

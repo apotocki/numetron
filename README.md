@@ -10,6 +10,7 @@
 - Arbitrary-precision integers (`integer`)
 - Arbitrary-precision decimals (`decimal`)
 - Compile-time arithmetic
+- Modular arithmetic (`numetron/modular.hpp`): modular exponentiation, inverse, primality test
 - Zero external dependencies (header-only)
 
 ## License
