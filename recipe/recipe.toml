@@ -25,12 +25,15 @@ commit = "35ddb10f4b14e8046e77f98cf98c38ca2d82c4c9"
 
 [platforms]
 supported = ["windows"]
+# x86-64 only: the headers' MSVC paths use x64 intrinsics (_umul128 / _mulx_u64, __lzcnt64, _addcarry_u64, ...) and
+# do not build for ARM64 yet
+architectures = { windows = ["x86_64"] }
 build-on = ["windows/msvc"]
 
 [options.asm]
 type = "bool"
 default = true
-doc = "The x86-64 assembly kernels (MASM with MSVC): mul_basecase and sqr_basecase on BMI2 + ADX, add/sub_n, the Karatsuba kernels. false: the library's C++ kernels (NUMETRON_NO_ASM). Only x86-64 has them: other architectures (arm64) build without them either way."
+doc = "The x86-64 assembly kernels (MASM with MSVC): mul_basecase and sqr_basecase on BMI2 + ADX, add/sub_n, the Karatsuba kernels. false: the library's C++ kernels (NUMETRON_NO_ASM). Only x86-64 has them."
 
 [toolchains]
 cmake = { version = ">= 3.20", default-recipe = "apotocki/cmake" }
