@@ -1,8 +1,11 @@
 name: Linux Tests
 
 on:
+  # main's pushes are tested by publish.yml, which calls this workflow
   push:
+    branches-ignore: [main]
   pull_request:
+  workflow_call:
 
 jobs:
   build-linux:

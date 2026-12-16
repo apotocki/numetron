@@ -1,0 +1,202 @@
+# Publishes numetron's otok recipes (recipe/<target>/) to the otok index with every push of main that changes the
+# library:
+#
+#   plan     the new version: VERSION holds MAJOR.MINOR; unchanged, the recipes' PATCH is raised by one, changed, the
+#            version is VERSION.0 (tools/bump-recipes.py); one version per push, of its last commit
+#   tests    linux-tests.yml and msvc-tests.yml at the pushed commit
+#   build    each recipe moved to the pushed commit in the working tree and built as a publication builds it
+#            (otok publish --dry-run --working-tree), on a runner of its build machines
+#   bump     when all of them pass: the recipes moved to the pushed commit, committed to main, the commit tagged v<version>
+#   publish  otok publish of each recipe from the bump commit, on its runner: a pull request of the index, merged by the
+#            index's CI itself (an index maintainer's pull request)
+#
+# Pushes that change only the recipes, documents, benchmarks or workflows publish nothing, nor does a push whose last
+# commit says [no publish]; workflow_dispatch runs it for the head of main (publishing again what failed, a recipe's
+# revision raised by hand). Runs wait for each other; of those waiting, only the newest runs.
+#
+# Set up in the repository's settings: an environment `otok-publish` (deployment branches: main) with the secret
+# OTOK_INDEX_TOKEN, a fine-grained token of the publisher's GitHub account on otok-dev/index with Contents and Pull
+# requests (read and write). Forks have neither; bump and publish run only in apotocki/numetron.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'recipe/**'
+      - '**/*.md'
+      - 'docs/**'
+      - 'bench/**'
+      - 'bench*.sh'
+      - 'bench*.cmd'
+      - 'tools/bench_compare.py'
+      - '.github/**'
+      - 'FUNDING.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  OTOK_INDEX: https://github.com/otok-dev/index
+  OTOK_PUBLISHER: apotocki
+  # otok's cache in one place on every runner, for the logs of failed builds below
+  OTOK_CACHE_DIR: ${{ github.workspace }}/.otok-cache
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      bump: ${{ steps.plan.outputs.bump }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # the recipes of main's head, which holds the bumps of earlier runs; VERSION of the pushed commit
+      - id: plan
+        run: |
+          git checkout origin/main -- recipe
+          python3 tools/bump-recipes.py plan --recipes recipe --version-file VERSION --commit "$GITHUB_SHA"
+
+  linux-tests:
+    needs: plan
+    uses: ./.github/workflows/linux-tests.yml
+
+  msvc-tests:
+    needs: plan
+    uses: ./.github/workflows/msvc-tests.yml
+
+  build:
+    needs: plan
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows, os: windows-2025-vs2026 }
+          - { target: apple, os: macos-latest }
+          - { target: linux, os: ubuntu-24.04 }
+          - { target: android, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/install-otok
+
+      - name: Android NDK
+        if: matrix.target == 'android'
+        shell: bash
+        run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+
+      - name: The recipe at ${{ github.sha }}
+        shell: bash
+        run: >
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/bump-recipes.py apply
+          --recipes recipe --version "${{ needs.plan.outputs.version }}" --commit "$GITHUB_SHA"
+
+      - name: Build as published
+        shell: bash
+        run: >
+          otok publish --dry-run --working-tree --index "$OTOK_INDEX" --publisher "$OTOK_PUBLISHER"
+          --progress plain recipe/${{ matrix.target }}
+
+      - name: Logs of failed builds
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-build-${{ matrix.target }}
+          path: |
+            ${{ env.OTOK_CACHE_DIR }}/failed/*/build.log
+            ${{ env.OTOK_CACHE_DIR }}/failed/*/key.txt
+            ${{ env.OTOK_CACHE_DIR }}/failed/*/sandbox.log
+          if-no-files-found: ignore
+
+  bump:
+    needs: [plan, linux-tests, msvc-tests, build]
+    if: github.repository == 'apotocki/numetron' && !contains(github.event.head_commit.message, '[no publish]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.bump.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - id: bump
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          BUMP: ${{ needs.plan.outputs.bump }}
+        run: |
+          set -eu
+          if [ "$BUMP" = true ]; then
+              python3 tools/bump-recipes.py apply --recipes recipe --version "$VERSION" --commit "$GITHUB_SHA"
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              git commit -q -am "numetron $VERSION: recipes at ${GITHUB_SHA:0:12}" -m '[skip ci]'
+              # main may have moved since the checkout: the recipes stay at the commit tested
+              for attempt in 1 2 3; do
+                  git push -q origin HEAD:main && break
+                  [ "$attempt" != 3 ] || { echo 'cannot push the bump to main' >&2; exit 1; }
+                  git pull -q --rebase origin main
+              done
+              git tag "v$VERSION" "$GITHUB_SHA"
+              git push -q origin "v$VERSION"
+          else
+              echo "the recipes are at $GITHUB_SHA already: $VERSION published again"
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [plan, bump]
+    name: publish (${{ matrix.target }})
+    environment: otok-publish
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows, os: windows-2025-vs2026 }
+          - { target: apple, os: macos-latest }
+          - { target: linux, os: ubuntu-24.04 }
+          - { target: android, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.commit }}
+
+      - uses: ./.github/actions/install-otok
+
+      - name: Android NDK
+        if: matrix.target == 'android'
+        shell: bash
+        run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+
+      # a recipe published already (a run again) is skipped by otok
+      - name: Publish numetron ${{ needs.plan.outputs.version }} (${{ matrix.target }})
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.OTOK_INDEX_TOKEN }}
+        run: |
+          [ -n "$GITHUB_TOKEN" ] || { echo 'no OTOK_INDEX_TOKEN in the environment otok-publish' >&2; exit 1; }
+          otok publish --index "$OTOK_INDEX" --progress plain recipe/${{ matrix.target }}
+
+      - name: Logs of failed builds
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-publish-${{ matrix.target }}
+          path: |
+            ${{ env.OTOK_CACHE_DIR }}/failed/*/build.log
+            ${{ env.OTOK_CACHE_DIR }}/failed/*/key.txt
+            ${{ env.OTOK_CACHE_DIR }}/failed/*/sandbox.log
+          if-no-files-found: ignore

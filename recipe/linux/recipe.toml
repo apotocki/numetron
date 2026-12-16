@@ -17,7 +17,8 @@ linkage = ["static"]
 cxx-standard = ">= 23"
 
 # The recipe lives in numetron's own repository (recipe/linux/), so the commit it builds is an earlier one of the same
-# repository: a commit cannot name itself. Raise it (and the revision, or the version) when the library changes.
+# repository: a commit cannot name itself. .github/workflows/publish.yml moves it, with [recipe] version and revision,
+# to every push of main (tools/bump-recipes.py).
 [source]
 git = "https://github.com/apotocki/numetron"
 commit = "35ddb10f4b14e8046e77f98cf98c38ca2d82c4c9"

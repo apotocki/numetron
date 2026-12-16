@@ -1,10 +1,10 @@
 name: Windows MSVC Tests
 
 on:
-  push:
-    branches: [ main ]
+  # main's pushes are tested by publish.yml, which calls this workflow
   pull_request:
     branches: [ main ]
+  workflow_call:
 
 env:
   # the otok release to install, e.g. 0.5.14; empty: the latest release (never a release candidate)
