@@ -1,0 +1,39 @@
+# numetron: arbitrary-precision integers and decimals, C++23. The headers with the compiled back end (NUMETRON_COMPILED:
+# the multiplication chain above the basecase, the division, the thresholds), built with the library's C++ kernels:
+# numetron's assembly is x86-64 MASM / GAS for Windows and Linux, none of it is used here (NUMETRON_NO_ASM). The
+# recipe's CMakeLists.txt builds it (the same file as recipe/windows). The Android variant.
+[recipe]
+api = 1
+library = "numetron"
+name = "numetron"
+version = "0.1.0"
+revision = 1
+# numetron is MIT; Dragonbox (include/numetron/external/dragonbox.h) is BSL-1.0 as numetron's THIRD_PARTY_LICENSES.md
+license = "MIT AND BSL-1.0"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
+description = "numetron: compile-time and runtime arbitrary-precision integers and decimals (C++23), with x86-64 assembly kernels on Windows and Linux."
+keywords = ["bignum", "arbitrary-precision", "integer", "decimal"]
+linkage = ["static"]
+cxx-standard = ">= 23"
+
+# The recipe lives in numetron's own repository (recipe/android/), so the commit it builds is an earlier one of the same
+# repository: a commit cannot name itself. Raise it (and the revision, or the version) when the library changes.
+[source]
+git = "https://github.com/apotocki/numetron"
+commit = "35ddb10f4b14e8046e77f98cf98c38ca2d82c4c9"
+
+[platforms]
+supported = ["android"]
+build-on = ["*/ndk"]
+
+[toolchains]
+cmake = { version = ">= 3.20", default-recipe = "apotocki/cmake" }
+ninja = { version = ">= 1.10", default-recipe = "apotocki/ninja" }
+
+[[product]]
+name = "Numetron"
+libraries = ["numetron"]
+link = { runtime = "c++" }
+# what the headers must know of the library: that the heavy algorithms are in it (no NUMETRON_BACKEND_ASM: it has no
+# assembly kernels)
+defines = ["NUMETRON_COMPILED"]

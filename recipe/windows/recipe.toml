@@ -1,8 +1,9 @@
 # numetron: arbitrary-precision integers and decimals, C++23. The headers with the compiled back end (NUMETRON_COMPILED:
 # the multiplication chain above the basecase, the division, the thresholds) and, on x86-64, numetron's own assembly
 # kernels (MIT; the GMP-derived LGPL routines are left out). The recipe's CMakeLists.txt builds it: numetron's own
-# CMake project is its tests, and lib/CMakeLists.txt has the GAS sources only and no install rules. Windows only for
-# now (dataforge's tests).
+# CMake project is its tests, and lib/CMakeLists.txt has the GAS sources only and no install rules. The Windows
+# variant; recipe/linux has the GAS assembly, recipe/android and recipe/apple build the library
+# without it.
 [recipe]
 api = 1
 library = "numetron"
@@ -12,12 +13,12 @@ revision = 1
 # numetron is MIT; Dragonbox (include/numetron/external/dragonbox.h) is BSL-1.0 as numetron's THIRD_PARTY_LICENSES.md
 license = "MIT AND BSL-1.0"
 license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
-description = "numetron: compile-time and runtime arbitrary-precision integers and decimals, with x86-64 assembly kernels."
+description = "numetron: compile-time and runtime arbitrary-precision integers and decimals (C++23), with x86-64 assembly kernels on Windows and Linux."
 keywords = ["bignum", "arbitrary-precision", "integer", "decimal"]
 linkage = ["static"]
 cxx-standard = ">= 23"
 
-# The recipe lives in numetron's own repository (recipe/), so the commit it builds is an earlier one of the same
+# The recipe lives in numetron's own repository (recipe/windows/), so the commit it builds is an earlier one of the same
 # repository: a commit cannot name itself. Raise it (and the revision, or the version) when the library changes.
 [source]
 git = "https://github.com/apotocki/numetron"

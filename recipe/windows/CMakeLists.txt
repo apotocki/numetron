@@ -1,6 +1,8 @@
 # numetron's library for the otok recipe: the back end of the headers (NUMETRON_COMPILED) and, with NUMETRON_ASM,
 # numetron's own x86-64 assembly (MIT), MASM with MSVC and GAS otherwise; the headers installed beside it. The same
 # sources as lib/CMakeLists.txt of numetron without the GMP-derived (LGPL) routines; NUMETRON_SOURCE is the checkout.
+# The same file in recipe/windows, recipe/linux, recipe/android and recipe/apple (a recipe directory holds all its
+# files): keep them identical.
 cmake_minimum_required(VERSION 3.20)
 project(numetron LANGUAGES CXX)
 
