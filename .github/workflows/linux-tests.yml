@@ -17,6 +17,8 @@ jobs:
 
     - name: Install dependencies
       run: |
+        # the runner image's repository of Microsoft's packages (none needed here) may refuse apt (403 for Ubuntu 26.04)
+        grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f
         sudo apt update
         sudo apt install -y cmake g++ libgtest-dev
         sudo cmake -S /usr/src/googletest -B /usr/src/googletest/build
