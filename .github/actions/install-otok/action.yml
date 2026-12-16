@@ -73,6 +73,9 @@ runs:
         HOMEBREW_NO_INSTALL_CLEANUP: '1'
       run: brew install otok-dev/tap/otok
 
-    - name: otok's version
+    # otok's cache outside the checkout: git run there would read the checkout's configuration (credentials included)
+    - name: otok's version and cache
       shell: bash
-      run: otok --version | head -n 1
+      run: |
+        otok --version | head -n 1
+        echo "OTOK_CACHE_DIR=$RUNNER_TEMP/otok-cache" >> "$GITHUB_ENV"

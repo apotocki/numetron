@@ -32,6 +32,7 @@ on:
       - 'tools/bench_compare.py'
       - '.github/**'
       - 'FUNDING.yml'
+      - 'tools/bump-recipes.py'
   workflow_dispatch:
 
 concurrency:
@@ -44,8 +45,6 @@ permissions:
 env:
   OTOK_INDEX: https://github.com/otok-dev/index
   OTOK_PUBLISHER: apotocki
-  # otok's cache in one place on every runner, for the logs of failed builds below
-  OTOK_CACHE_DIR: ${{ github.workspace }}/.otok-cache
 
 jobs:
   plan:
@@ -54,16 +53,31 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       bump: ${{ steps.plan.outputs.bump }}
+      commit: ${{ steps.plan.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # the recipes of main's head, which holds the bumps of earlier runs; VERSION of the pushed commit
+      # the recipes of main's head, which holds the bumps of earlier runs; VERSION of the pushed commit. The commit to
+      # publish is the pushed one, or the recipes' own when nothing of the library changed since (paths-ignore above):
+      # a run again after a failure, a push of workflows alone, publish the same version again
       - id: plan
         run: |
+          set -eu
           git checkout origin/main -- recipe
-          python3 tools/bump-recipes.py plan --recipes recipe --version-file VERSION --commit "$GITHUB_SHA"
+          commit=$GITHUB_SHA
+          current=$(sed -n 's/^commit = "\([0-9a-f]\{40\}\)".*/\1/p' recipe/linux/recipe.toml)
+          if [ -n "$current" ] && git merge-base --is-ancestor "$current" "$GITHUB_SHA" 2>/dev/null &&
+              git diff --quiet "$current" "$GITHUB_SHA" -- . ':(exclude,glob)recipe/**' ':(exclude,glob)**/*.md' \
+                  ':(exclude,glob)docs/**' ':(exclude,glob)bench/**' ':(exclude,glob)bench*.sh' ':(exclude,glob)bench*.cmd' \
+                  ':(exclude)tools/bench_compare.py' ':(exclude)tools/bump-recipes.py' ':(exclude,glob).github/**' \
+                  ':(exclude)FUNDING.yml'; then
+              echo "nothing of the library changed since $current, which the recipes build"
+              commit=$current
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          python3 tools/bump-recipes.py plan --recipes recipe --version-file VERSION --commit "$commit"
 
   linux-tests:
     needs: plan
@@ -86,7 +100,10 @@ jobs:
           - { target: android, os: ubuntu-24.04 }
     runs-on: ${{ matrix.os }}
     steps:
+      # no credentials in the checkout: otok gives git the token itself
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/install-otok
 
@@ -95,11 +112,11 @@ jobs:
         shell: bash
         run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
 
-      - name: The recipe at ${{ github.sha }}
+      - name: The recipe at ${{ needs.plan.outputs.commit }}
         shell: bash
         run: >
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/bump-recipes.py apply
-          --recipes recipe --version "${{ needs.plan.outputs.version }}" --commit "$GITHUB_SHA"
+          --recipes recipe --version "${{ needs.plan.outputs.version }}" --commit "${{ needs.plan.outputs.commit }}"
 
       - name: Build as published
         shell: bash
@@ -136,23 +153,24 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           BUMP: ${{ needs.plan.outputs.bump }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
         run: |
           set -eu
           if [ "$BUMP" = true ]; then
-              python3 tools/bump-recipes.py apply --recipes recipe --version "$VERSION" --commit "$GITHUB_SHA"
+              python3 tools/bump-recipes.py apply --recipes recipe --version "$VERSION" --commit "$COMMIT"
               git config user.name 'github-actions[bot]'
               git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-              git commit -q -am "numetron $VERSION: recipes at ${GITHUB_SHA:0:12}" -m '[skip ci]'
+              git commit -q -am "numetron $VERSION: recipes at ${COMMIT:0:12}" -m '[skip ci]'
               # main may have moved since the checkout: the recipes stay at the commit tested
               for attempt in 1 2 3; do
                   git push -q origin HEAD:main && break
                   [ "$attempt" != 3 ] || { echo 'cannot push the bump to main' >&2; exit 1; }
                   git pull -q --rebase origin main
               done
-              git tag "v$VERSION" "$GITHUB_SHA"
+              git tag "v$VERSION" "$COMMIT"
               git push -q origin "v$VERSION"
           else
-              echo "the recipes are at $GITHUB_SHA already: $VERSION published again"
+              echo "the recipes are at $COMMIT already: $VERSION published again"
           fi
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -173,6 +191,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.bump.outputs.commit }}
+          # no credentials in the checkout: otok gives git the token itself, and two Authorization headers are refused
+          persist-credentials: false
 
       - uses: ./.github/actions/install-otok
 
