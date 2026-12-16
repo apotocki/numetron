@@ -1,0 +1,44 @@
+# numetron: arbitrary-precision integers and decimals, C++23. The headers with the compiled back end (NUMETRON_COMPILED:
+# the multiplication chain above the basecase, the division, the thresholds) and, on x86-64, numetron's own assembly
+# kernels (MIT; the GMP-derived LGPL routines are left out). The recipe's CMakeLists.txt builds it: numetron's own
+# CMake project is its tests, and lib/CMakeLists.txt has the GAS sources only and no install rules. Windows only for
+# now (dataforge's tests).
+[recipe]
+api = 1
+library = "numetron"
+name = "numetron"
+version = "0.1.0"
+revision = 1
+# numetron is MIT; Dragonbox (include/numetron/external/dragonbox.h) is BSL-1.0 as numetron's THIRD_PARTY_LICENSES.md
+license = "MIT AND BSL-1.0"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
+description = "numetron: compile-time and runtime arbitrary-precision integers and decimals, with x86-64 assembly kernels."
+keywords = ["bignum", "arbitrary-precision", "integer", "decimal"]
+linkage = ["static"]
+cxx-standard = ">= 23"
+
+# The recipe lives in numetron's own repository (recipe/), so the commit it builds is an earlier one of the same
+# repository: a commit cannot name itself. Raise it (and the revision, or the version) when the library changes.
+[source]
+git = "https://github.com/apotocki/numetron"
+commit = "35ddb10f4b14e8046e77f98cf98c38ca2d82c4c9"
+
+[platforms]
+supported = ["windows"]
+build-on = ["windows/msvc"]
+
+[options.asm]
+type = "bool"
+default = true
+doc = "The x86-64 assembly kernels (MASM with MSVC): mul_basecase and sqr_basecase on BMI2 + ADX, add/sub_n, the Karatsuba kernels. false: the library's C++ kernels (NUMETRON_NO_ASM). Only x86-64 has them."
+
+[toolchains]
+cmake = { version = ">= 3.20", default-recipe = "apotocki/cmake" }
+ninja = { version = ">= 1.10", default-recipe = "apotocki/ninja" }
+
+[[product]]
+name = "Numetron"
+libraries = ["numetron"]
+# what the headers must know of the library (lib/CMakeLists.txt exports the same): that the heavy algorithms are in
+# it, and that it has the assembly kernels, which they call instead of their own C++ ones
+defines = ["NUMETRON_COMPILED", { define = "NUMETRON_BACKEND_ASM", when = { option = "asm" } }]
