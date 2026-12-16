@@ -6,7 +6,7 @@
 api = 1
 library = "numetron"
 name = "numetron"
-version = "0.1.0"
+version = "0.1.1"
 revision = 1
 # numetron is MIT; Dragonbox (include/numetron/external/dragonbox.h) is BSL-1.0 as numetron's THIRD_PARTY_LICENSES.md
 license = "MIT AND BSL-1.0"
@@ -21,7 +21,7 @@ cxx-standard = ">= 23"
 # to every push of main (tools/bump-recipes.py).
 [source]
 git = "https://github.com/apotocki/numetron"
-commit = "35ddb10f4b14e8046e77f98cf98c38ca2d82c4c9"
+commit = "0e253fa83fd10e796241003b81ad71b0e3b9ae2a"
 
 [platforms]
 supported = ["android"]
