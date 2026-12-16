@@ -9,7 +9,7 @@ api = 1
 library = "numetron"
 name = "numetron"
 version = "0.1.0"
-revision = 1
+revision = 2
 # numetron is MIT; Dragonbox (include/numetron/external/dragonbox.h) is BSL-1.0 as numetron's THIRD_PARTY_LICENSES.md
 license = "MIT AND BSL-1.0"
 license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
