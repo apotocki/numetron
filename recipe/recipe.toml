@@ -30,7 +30,7 @@ build-on = ["windows/msvc"]
 [options.asm]
 type = "bool"
 default = true
-doc = "The x86-64 assembly kernels (MASM with MSVC): mul_basecase and sqr_basecase on BMI2 + ADX, add/sub_n, the Karatsuba kernels. false: the library's C++ kernels (NUMETRON_NO_ASM). Only x86-64 has them."
+doc = "The x86-64 assembly kernels (MASM with MSVC): mul_basecase and sqr_basecase on BMI2 + ADX, add/sub_n, the Karatsuba kernels. false: the library's C++ kernels (NUMETRON_NO_ASM). Only x86-64 has them: other architectures (arm64) build without them either way."
 
 [toolchains]
 cmake = { version = ">= 3.20", default-recipe = "apotocki/cmake" }
