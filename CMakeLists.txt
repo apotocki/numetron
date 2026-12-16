@@ -45,12 +45,12 @@ set (NUMETRON_BENCH_MUL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/bench/mul_bench.cpp
 )
 
-# GTest and GMP of the system (libgtest-dev, libgmp3-dev); on Windows the MSBuild solution takes them from otok
+# GTest and GMP of the system (libgtest-dev, libgmp3-dev; Homebrew: googletest, gmp); on Windows the MSBuild solution takes them from otok
 # (otok.toml)
 find_package(GTest REQUIRED)
 
 find_path(GMP_INCLUDE_DIR NAMES gmp.h)
-find_library(GMP_LIBRARY NAMES libgmp.so)
+find_library(GMP_LIBRARY NAMES gmp)
 if(NOT GMP_INCLUDE_DIR)
     message(FATAL_ERROR "GMP_INCLUDE_DIR not found. Install libgmp3-dev.")
 endif()

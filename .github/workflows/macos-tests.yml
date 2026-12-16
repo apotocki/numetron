@@ -1,0 +1,33 @@
+name: macOS Tests
+
+# arm64: no assembly kernels there, the library's C++ ones, as numetron's recipes for Apple and Android build it
+on:
+  # main's pushes are tested by publish.yml, which calls this workflow
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_call:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v7
+
+    - name: Install dependencies
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: '1'
+        HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      run: brew install googletest gmp
+
+    - name: Configure
+      run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+    # the tests alone: bench/mul_bench.cpp does not build with libc++ (std::vector<mpz_t>, a vector of arrays)
+    - name: Build
+      run: cmake --build build --config Release --target numetron_tests -j "$(sysctl -n hw.ncpu)"
+
+    - name: Run tests
+      run: ctest --test-dir build --output-on-failure

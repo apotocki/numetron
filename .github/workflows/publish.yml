@@ -3,7 +3,7 @@
 #
 #   plan     the new version: VERSION holds MAJOR.MINOR; unchanged, the recipes' PATCH is raised by one, changed, the
 #            version is VERSION.0 (tools/bump-recipes.py); one version per push, of its last commit
-#   tests    linux-tests.yml and msvc-tests.yml at the pushed commit
+#   tests    linux-tests.yml, msvc-tests.yml and macos-tests.yml at the pushed commit
 #   build    each recipe moved to the pushed commit in the working tree and built as a publication builds it
 #            (otok publish --dry-run --working-tree), on a runner of its build machines
 #   bump     when all of them pass: the recipes moved to the pushed commit, committed to main, the commit tagged v<version>
@@ -55,7 +55,7 @@ jobs:
       bump: ${{ steps.plan.outputs.bump }}
       commit: ${{ steps.plan.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -87,6 +87,10 @@ jobs:
     needs: plan
     uses: ./.github/workflows/msvc-tests.yml
 
+  macos-tests:
+    needs: plan
+    uses: ./.github/workflows/macos-tests.yml
+
   build:
     needs: plan
     name: build (${{ matrix.target }})
@@ -101,11 +105,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       # no credentials in the checkout: otok gives git the token itself
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/install-otok
+        with:
+          cache: ${{ matrix.target }}
 
       - name: Android NDK
         if: matrix.target == 'android'
@@ -126,7 +132,7 @@ jobs:
 
       - name: Logs of failed builds
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: failed-build-${{ matrix.target }}
           path: |
@@ -136,7 +142,7 @@ jobs:
           if-no-files-found: ignore
 
   bump:
-    needs: [plan, linux-tests, msvc-tests, build]
+    needs: [plan, linux-tests, msvc-tests, macos-tests, build]
     if: github.repository == 'apotocki/numetron' && !contains(github.event.head_commit.message, '[no publish]')
     runs-on: ubuntu-latest
     permissions:
@@ -144,7 +150,7 @@ jobs:
     outputs:
       commit: ${{ steps.bump.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
@@ -188,13 +194,15 @@ jobs:
           - { target: android, os: ubuntu-24.04 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.bump.outputs.commit }}
           # no credentials in the checkout: otok gives git the token itself, and two Authorization headers are refused
           persist-credentials: false
 
       - uses: ./.github/actions/install-otok
+        with:
+          cache: ${{ matrix.target }}
 
       - name: Android NDK
         if: matrix.target == 'android'
@@ -212,7 +220,7 @@ jobs:
 
       - name: Logs of failed builds
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: failed-publish-${{ matrix.target }}
           path: |

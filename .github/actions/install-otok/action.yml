@@ -1,10 +1,15 @@
 # Installs otok on a GitHub-hosted runner and puts it on the PATH: the release's zip on Windows, its static binary on
-# Linux (with bubblewrap, otok's sandbox there), Homebrew's tap on macOS.
+# Linux (with bubblewrap, otok's sandbox there), Homebrew's tap on macOS (its keg kept by actions/cache). With
+# `cache`, otok's cache is kept by actions/cache too.
 name: Install otok
 description: Installs otok of a release of otok-dev/otok
 inputs:
   version:
     description: "The otok release, e.g. 0.7.14; empty: the latest release (never a release candidate). Not on macOS: Homebrew's tap has the latest."
+    required: false
+    default: ''
+  cache:
+    description: "A name for otok's cache kept by actions/cache between runs (the target built, say); empty: none"
     required: false
     default: ''
 runs:
@@ -65,17 +70,70 @@ runs:
             sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
         fi
 
+    # Homebrew builds otok from source (minutes): its keg is kept by actions/cache, per formula version and macOS, and
+    # linked with the formula's runtime dependencies (bottles) when found; installed anew when the kept one cannot run
+    - name: otok's formula
+      id: brew
+      if: runner.os == 'macOS'
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: '1'
+      run: |
+        set -eu
+        brew tap otok-dev/tap > /dev/null
+        info=$(brew info --json=v2 otok-dev/tap/otok)
+        echo "version=$(jq -r '.formulae[0].versions.stable' <<< "$info")" >> "$GITHUB_OUTPUT"
+        echo "deps=$(jq -r '.formulae[0].dependencies | join(" ")' <<< "$info")" >> "$GITHUB_OUTPUT"
+        echo "cellar=$(brew --cellar)/otok" >> "$GITHUB_OUTPUT"
+        echo "macos=$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
+
+    - name: Homebrew's otok kept
+      id: brew-cache
+      if: runner.os == 'macOS'
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.brew.outputs.cellar }}
+        key: otok-brew-${{ runner.arch }}-macos${{ steps.brew.outputs.macos }}-${{ steps.brew.outputs.version }}
+
     - name: otok for macOS
       if: runner.os == 'macOS'
       shell: bash
       env:
         HOMEBREW_NO_AUTO_UPDATE: '1'
         HOMEBREW_NO_INSTALL_CLEANUP: '1'
-      run: brew install otok-dev/tap/otok
+        KEPT: ${{ steps.brew-cache.outputs.cache-hit }}
+        DEPS: ${{ steps.brew.outputs.deps }}
+      run: |
+        set -eu
+        if [ "$KEPT" = true ]; then
+            # shellcheck disable=SC2086
+            brew install $DEPS
+            brew link --overwrite otok
+            if otok --version > /dev/null 2>&1; then exit 0; fi
+            echo "the kept otok does not run: installed anew"
+            brew unlink otok || true
+            rm -rf "$(brew --cellar)/otok"
+        fi
+        brew install otok-dev/tap/otok
 
     # otok's cache outside the checkout: git run there would read the checkout's configuration (credentials included)
     - name: otok's version and cache
+      id: otok
       shell: bash
       run: |
-        otok --version | head -n 1
+        version=$(otok --version | head -n 1)
+        echo "$version"
+        echo "version=$(awk '{ print $2 }' <<< "$version")" >> "$GITHUB_OUTPUT"
         echo "OTOK_CACHE_DIR=$RUNNER_TEMP/otok-cache" >> "$GITHUB_ENV"
+
+    # the tool slices (cmake, ninja, make), downloads and recipe trees of earlier runs; a run's first job of a cache name
+    # saves its own, the later ones (publish after build) find it
+    - name: otok's cache kept
+      if: inputs.cache != ''
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/otok-cache
+        key: otok-cache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache }}-${{ steps.otok.outputs.version }}-${{ github.run_id }}
+        restore-keys: |
+          otok-cache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache }}-${{ steps.otok.outputs.version }}-
+          otok-cache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache }}-
