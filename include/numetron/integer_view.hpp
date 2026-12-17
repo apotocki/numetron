@@ -435,7 +435,7 @@ template <typename T> constexpr bool is_basic_integer_view_v = is_basic_integer_
 template <std::unsigned_integral LimbT, typename VectorT>
 void to_vector(basic_integer_view<LimbT> const& iv, int base, bool showbase, VectorT& result)
 {
-    bool reversed;
+    bool reversed = false;
     if (iv.is_negative()) result.push_back('-');
     if (showbase) {
         switch (base) {
@@ -467,7 +467,7 @@ std::basic_ostream<Elem, Traits>& operator <<(std::basic_ostream<Elem, Traits>& 
     }
 
     std::vector<Elem> result;
-    bool reversed;
+    bool reversed = false;
     iv.with_limbs([&result, &reversed](std::span<const LimbT> sp, int) { to_string(sp, std::back_inserter(result), reversed); });
     if (iv.is_negative()) os << '-';
     if (flags & std::ios_base::showbase) {
@@ -492,7 +492,7 @@ std::basic_ostream<Elem, Traits> & fancy_print(std::basic_ostream<Elem, Traits> 
     std::vector<Elem> result;
 
     iv.with_limbs([&result, base](std::span<const LimbT> sp, int) {
-        bool reversed;
+        bool reversed = false;
         to_string(sp, std::back_inserter(result), reversed, base);
         if (reversed) {
             std::reverse(result.begin(), result.end());

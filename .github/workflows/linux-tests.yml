@@ -25,7 +25,8 @@ jobs:
         sudo cmake --build /usr/src/googletest/build --target install
 
     - name: Configure
-      run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      # a fixed target (AVX2, FMA, BMI2), not the runner's CPU (CMakeLists.txt: NUMETRON_MARCH)
+      run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNUMETRON_MARCH=x86-64-v3
 
     - name: Build
       run: |

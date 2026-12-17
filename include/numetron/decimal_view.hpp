@@ -683,7 +683,7 @@ template <std::unsigned_integral LimbT>
 inline std::string to_string(basic_decimal_view<LimbT> const& val)
 {
     std::string result;
-    bool reversed;
+    bool reversed = false;
 
     int sgn = val.sgn();
     if (sgn < 0) result.push_back('-');

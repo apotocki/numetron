@@ -1273,7 +1273,7 @@ public:
         std::string result;
 
         LimbT buff[actualN];
-        bool reversed;
+        bool reversed = false;
         std::span<const LimbT> limbs = val.is_inplaced() ?
             val.aholder_.inplaced_copy_significand_limbs(std::span{buff}) : val.aholder_.allocated_limbs();
         

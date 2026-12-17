@@ -4,6 +4,15 @@ project(numetron_tests LANGUAGES CXX ASM)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# The target of the library's C++, the tests and the benchmark (GCC and Clang: -march=<NUMETRON_MARCH>): the machine that
+# builds by default; CI gives a fixed one (linux-tests.yml), so that its build does not follow the CPU of the runner it
+# got (and GCC 15 does not warn of the -mavx10.1 that native gives on a CPU with AVX10.1). Empty: no -march.
+set(NUMETRON_MARCH native CACHE STRING "The -march of numetron's library, tests and benchmark (GCC, Clang); empty: none")
+set(NUMETRON_MARCH_OPTIONS)
+if (NUMETRON_MARCH)
+  set(NUMETRON_MARCH_OPTIONS -march=${NUMETRON_MARCH})
+endif()
+
 
 # Enable folders in IDEs
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
@@ -21,7 +30,7 @@ add_subdirectory(lib)
 # the tests: the FFT kernel follows them.
 get_target_property(_numetron_lib_type numetron TYPE)
 if (NOT _numetron_lib_type STREQUAL "INTERFACE_LIBRARY" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(numetron PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-march=native> $<$<COMPILE_LANGUAGE:CXX>:-O3>)
+  target_compile_options(numetron PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${NUMETRON_MARCH_OPTIONS}> $<$<COMPILE_LANGUAGE:CXX>:-O3>)
 endif()
 
 # Collect test sources
@@ -71,7 +80,7 @@ target_include_directories(numetron_tests PRIVATE include ${GMP_INCLUDE_DIR})
 
 # Nice warnings for GCC/Clang
 if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(numetron_tests PRIVATE -Wall -Wextra -Wpedantic -march=native -O3)
+  target_compile_options(numetron_tests PRIVATE -Wall -Wextra -Wpedantic ${NUMETRON_MARCH_OPTIONS} -O3)
 endif()
 
 # Link dependencies
@@ -95,7 +104,7 @@ add_executable(numetron_bench_mul ${NUMETRON_BENCH_MUL_SOURCES})
 target_include_directories(numetron_bench_mul PRIVATE include ${GMP_INCLUDE_DIR})
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(numetron_bench_mul PRIVATE -Wall -Wextra -Wpedantic -march=native -O3)
+  target_compile_options(numetron_bench_mul PRIVATE -Wall -Wextra -Wpedantic ${NUMETRON_MARCH_OPTIONS} -O3)
 endif()
 
 target_link_libraries(numetron_bench_mul PRIVATE numetron_internal ${DEPS_BENCH})
