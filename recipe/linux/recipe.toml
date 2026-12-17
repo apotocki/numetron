@@ -1,0 +1,47 @@
+# numetron: arbitrary-precision integers and decimals, C++23. The headers with the compiled back end (NUMETRON_COMPILED:
+# the multiplication chain above the basecase, the division, the thresholds) and, on x86_64, numetron's own GAS
+# assembly kernels (MIT; the GMP-derived LGPL routines are left out); arm64 has the library's C++ kernels. The recipe's
+# CMakeLists.txt builds it (the same file as recipe/windows). The Linux variant.
+[recipe]
+api = 1
+library = "numetron"
+name = "numetron"
+version = "0.1.2"
+revision = 1
+# numetron is MIT; Dragonbox (include/numetron/external/dragonbox.h) is BSL-1.0 as numetron's THIRD_PARTY_LICENSES.md
+license = "MIT AND BSL-1.0"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
+description = "numetron: compile-time and runtime arbitrary-precision integers and decimals (C++23), with x86-64 assembly kernels on Windows and Linux."
+keywords = ["bignum", "arbitrary-precision", "integer", "decimal"]
+linkage = ["static"]
+cxx-standard = ">= 23"
+
+# The recipe lives in numetron's own repository (recipe/linux/), so the commit it builds is an earlier one of the same
+# repository: a commit cannot name itself. It, version and revision are not kept up to date here: publish.yml of
+# .github/workflows writes the published recipes with them to the branch otok-recipes (tools/bump-recipes.py).
+[source]
+git = "https://github.com/apotocki/numetron"
+commit = "af2fb88c08fce1d78641ac4752a9008b838de6ed"
+
+[platforms]
+supported = ["linux"]
+build-on = ["linux/gcc", "linux/clang"]
+
+[options.asm]
+type = "bool"
+default = true
+doc = "The x86-64 assembly kernels (GAS): mul_basecase and sqr_basecase on BMI2 + ADX, add/sub_n, the Karatsuba kernels. false: the library's C++ kernels (NUMETRON_NO_ASM). Only x86_64 has them: arm64 builds without them either way."
+
+[toolchains]
+cmake = { version = ">= 3.20", default-recipe = "apotocki/cmake" }
+ninja = { version = ">= 1.10", default-recipe = "apotocki/ninja" }
+
+[[product]]
+name = "Numetron"
+libraries = ["numetron"]
+link = { runtime = "c++" }
+# what the headers must know of the library (lib/CMakeLists.txt exports the same): that the heavy algorithms are in
+# it, and that it has the assembly kernels, which they call instead of their own C++ ones. A product's `when` cannot
+# test the architecture, so arm64 gets NUMETRON_BACKEND_ASM too when the option is on: harmless, the headers call the
+# kernels only on x86-64 (NUMETRON_ASM_KERNELS in config/implementation.hpp).
+defines = ["NUMETRON_COMPILED", { define = "NUMETRON_BACKEND_ASM", when = { option = "asm" } }]
