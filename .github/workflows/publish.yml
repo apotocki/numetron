@@ -1,38 +1,32 @@
-# Publishes numetron's otok recipes (recipe/<target>/) to the otok index with every push of main that changes the
-# library:
+# Tests every push of main and publishes numetron's otok recipes to the otok index when there is something new. The
+# recipes are edited in recipe/<target>/ of main; the published ones are kept on the branch otok-recipes, which the
+# index's entries name (never delete it or force-push it), with their version, revision and source commit:
 #
-#   plan     the new version: VERSION holds MAJOR.MINOR; unchanged, the recipes' PATCH is raised by one, changed, the
-#            version is VERSION.0 (tools/bump-recipes.py); one version per push, of its last commit
+#   plan     the next recipes (tools/bump-recipes.py): a new version when the library (include/, src/, the license
+#            files) or VERSION changed since the published commit, else a new revision of each recipe changed, else
+#            nothing; one per push, of its last commit
 #   tests    linux-tests.yml, msvc-tests.yml and macos-tests.yml at the pushed commit
-#   build    each recipe moved to the pushed commit in the working tree and built as a publication builds it
-#            (otok publish --dry-run --working-tree), on a runner of its build machines
-#   bump     when all of them pass: the recipes moved to the pushed commit, committed to main, the commit tagged v<version>
-#   publish  otok publish of each recipe from the bump commit, on its runner: a pull request of the index, merged by the
-#            index's CI itself (an index maintainer's pull request)
+#   build    the next recipes built as a publication builds them (otok publish --dry-run --working-tree), on a runner
+#            of their build machines
+#   bump     when all of them pass: the next recipes committed to otok-recipes; a new version's commit of main tagged
+#            v<version>
+#   publish  otok publish of each recipe from otok-recipes, on its runner: a pull request of the index for what is new,
+#            merged by the index's CI itself (an index maintainer's pull request)
 #
-# Pushes that change only the recipes, documents, benchmarks or workflows publish nothing, nor does a push whose last
-# commit says [no publish]; workflow_dispatch runs it for the head of main (publishing again what failed, a recipe's
-# revision raised by hand). Runs wait for each other; of those waiting, only the newest runs.
+# VERSION holds MAJOR.MINOR: unchanged, a new version raises the published PATCH; changed, the version is VERSION.0. A
+# push whose last commit says [no publish] is tested, not published. workflow_dispatch runs it for the head of main and
+# publishes what otok-recipes holds even with nothing new (what failed to publish). Runs wait for each other; of those
+# waiting, only the newest runs.
 #
 # Set up in the repository's settings: an environment `otok-publish` (deployment branches: main) with the secret
 # OTOK_INDEX_TOKEN, a fine-grained token of the publisher's GitHub account on otok-dev/index with Contents and Pull
-# requests (read and write). Forks have neither; bump and publish run only in apotocki/numetron.
+# requests (read and write); a ruleset keeping otok-recipes (no deletion, no force push). Forks have neither; bump and
+# publish run only in apotocki/numetron.
 name: Publish
 
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'recipe/**'
-      - '**/*.md'
-      - 'docs/**'
-      - 'bench/**'
-      - 'bench*.sh'
-      - 'bench*.cmd'
-      - 'tools/bench_compare.py'
-      - '.github/**'
-      - 'FUNDING.yml'
-      - 'tools/bump-recipes.py'
   workflow_dispatch:
 
 concurrency:
@@ -52,47 +46,66 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.plan.outputs.version }}
-      bump: ${{ steps.plan.outputs.bump }}
       commit: ${{ steps.plan.outputs.commit }}
+      release: ${{ steps.plan.outputs.release }}
+      message: ${{ steps.plan.outputs.message }}
+      init: ${{ steps.plan.outputs.init }}
+      head: ${{ steps.plan.outputs.head }}
+      write: ${{ steps.plan.outputs.write }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      # the recipes of main's head, which holds the bumps of earlier runs; VERSION of the pushed commit. The commit to
-      # publish is the pushed one, or the recipes' own when nothing of the library changed since (paths-ignore above):
-      # a run again after a failure, a push of workflows alone, publish the same version again
+      # write: the next recipes go to otok-recipes (something new to publish, or the branch made by the first run from
+      # main's recipes, which hold the version published last); publish: the recipes of otok-recipes are published
       - id: plan
+        env:
+          NO_PUBLISH: ${{ contains(github.event.head_commit.message, '[no publish]') }}
+          EVENT: ${{ github.event_name }}
         run: |
-          set -eu
-          git checkout origin/main -- recipe
-          commit=$GITHUB_SHA
-          current=$(sed -n 's/^commit = "\([0-9a-f]\{40\}\)".*/\1/p' recipe/linux/recipe.toml)
-          if [ -n "$current" ] && git merge-base --is-ancestor "$current" "$GITHUB_SHA" 2>/dev/null &&
-              git diff --quiet "$current" "$GITHUB_SHA" -- . ':(exclude,glob)recipe/**' ':(exclude,glob)**/*.md' \
-                  ':(exclude,glob)docs/**' ':(exclude,glob)bench/**' ':(exclude,glob)bench*.sh' ':(exclude,glob)bench*.cmd' \
-                  ':(exclude)tools/bench_compare.py' ':(exclude)tools/bump-recipes.py' ':(exclude,glob).github/**' \
-                  ':(exclude)FUNDING.yml'; then
-              echo "nothing of the library changed since $current, which the recipes build"
-              commit=$current
+          set -euo pipefail
+          mkdir published
+          if git rev-parse -q --verify refs/remotes/origin/otok-recipes > /dev/null; then
+              git archive origin/otok-recipes recipe | tar -x -C published
+              init=false
+              head=$(git rev-parse origin/otok-recipes)
+          else
+              git archive HEAD recipe | tar -x -C published
+              init=true
+              head=
           fi
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          python3 tools/bump-recipes.py plan --recipes recipe --version-file VERSION --commit "$commit"
+          python3 tools/bump-recipes.py next --published published/recipe --recipes recipe --version-file VERSION \
+              --commit "$GITHUB_SHA" --out next/recipe | tee plan.txt
+          bump=$(sed -n 's/^bump=//p' plan.txt)
+          publish=false
+          if [ "$NO_PUBLISH" != true ]; then
+              if [ "$bump" = true ] || { [ "$EVENT" = workflow_dispatch ] && [ "$init" = false ]; }; then publish=true; fi
+          fi
+          write=false
+          if [ "$init" = true ] || { [ "$publish" = true ] && [ "$bump" = true ]; }; then write=true; fi
+          echo "init=$init head=$head write=$write publish=$publish"
+          { echo "init=$init"; echo "head=$head"; echo "write=$write"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: next-recipes
+          path: next
 
   linux-tests:
-    needs: plan
     uses: ./.github/workflows/linux-tests.yml
 
   msvc-tests:
-    needs: plan
     uses: ./.github/workflows/msvc-tests.yml
 
   macos-tests:
-    needs: plan
     uses: ./.github/workflows/macos-tests.yml
 
   build:
     needs: plan
+    if: needs.plan.outputs.publish == 'true'
     name: build (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -118,11 +131,14 @@ jobs:
         shell: bash
         run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
 
-      - name: The recipe at ${{ needs.plan.outputs.commit }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: next-recipes
+          path: next-recipes
+
+      - name: The next recipes (numetron ${{ needs.plan.outputs.version }} at ${{ needs.plan.outputs.commit }})
         shell: bash
-        run: >
-          ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/bump-recipes.py apply
-          --recipes recipe --version "${{ needs.plan.outputs.version }}" --commit "${{ needs.plan.outputs.commit }}"
+        run: rm -rf recipe && mv next-recipes/recipe recipe
 
       - name: Build as published
         shell: bash
@@ -143,7 +159,11 @@ jobs:
 
   bump:
     needs: [plan, linux-tests, msvc-tests, macos-tests, build]
-    if: github.repository == 'apotocki/numetron' && !contains(github.event.head_commit.message, '[no publish]')
+    if: >-
+      always() && github.repository == 'apotocki/numetron' && needs.plan.outputs.write == 'true'
+      && needs.linux-tests.result == 'success' && needs.msvc-tests.result == 'success'
+      && needs.macos-tests.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -152,36 +172,61 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
           fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: next-recipes
+          path: next-recipes
 
       - id: bump
         env:
           VERSION: ${{ needs.plan.outputs.version }}
-          BUMP: ${{ needs.plan.outputs.bump }}
           COMMIT: ${{ needs.plan.outputs.commit }}
+          RELEASE: ${{ needs.plan.outputs.release }}
+          MESSAGE: ${{ needs.plan.outputs.message }}
+          INIT: ${{ needs.plan.outputs.init }}
+          PUBLISH: ${{ needs.plan.outputs.publish }}
         run: |
           set -eu
-          if [ "$BUMP" = true ]; then
-              python3 tools/bump-recipes.py apply --recipes recipe --version "$VERSION" --commit "$COMMIT"
-              git config user.name 'github-actions[bot]'
-              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-              git commit -q -am "numetron $VERSION: recipes at ${COMMIT:0:12}" -m '[skip ci]'
-              # main may have moved since the checkout: the recipes stay at the commit tested
-              for attempt in 1 2 3; do
-                  git push -q origin HEAD:main && break
-                  [ "$attempt" != 3 ] || { echo 'cannot push the bump to main' >&2; exit 1; }
-                  git pull -q --rebase origin main
-              done
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git rev-parse -q --verify refs/remotes/origin/otok-recipes > /dev/null; then
+              git switch -q -C otok-recipes origin/otok-recipes
+          else
+              git switch -q --orphan otok-recipes
+          fi
+          rm -rf recipe
+          mv next-recipes/recipe recipe
+          rm -rf next-recipes
+          cat > README.md <<'EOF'
+          # numetron's published otok recipes
+
+          Written by `.github/workflows/publish.yml` of `main` (`tools/bump-recipes.py`): the recipes of `recipe/` of
+          `main` with the version, revision and source commit they are published with. The entries of the otok index
+          name commits of this branch: never delete it or force-push it. Edit the recipes in `main`.
+          EOF
+          git add -A recipe README.md
+          if git diff --cached --quiet; then
+              echo "otok-recipes holds these recipes already"
+          else
+              if [ "$INIT" = true ] && [ "$PUBLISH" != true ]; then MESSAGE="numetron $VERSION: the recipes as published"; fi
+              git commit -q -m "$MESSAGE"
+              git push -q origin otok-recipes
+          fi
+          if [ "$RELEASE" = true ] && [ "$PUBLISH" = true ]; then
               git tag "v$VERSION" "$COMMIT"
               git push -q origin "v$VERSION"
-          else
-              echo "the recipes are at $COMMIT already: $VERSION published again"
           fi
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   publish:
-    needs: [plan, bump]
+    needs: [plan, linux-tests, msvc-tests, macos-tests, build, bump]
+    if: >-
+      always() && github.repository == 'apotocki/numetron' && needs.plan.outputs.publish == 'true'
+      && needs.linux-tests.result == 'success' && needs.msvc-tests.result == 'success'
+      && needs.macos-tests.result == 'success' && needs.build.result == 'success'
+      && (needs.bump.result == 'success' || (needs.bump.result == 'skipped' && needs.plan.outputs.write != 'true'))
     name: publish (${{ matrix.target }})
     environment: otok-publish
     strategy:
@@ -196,11 +241,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.bump.outputs.commit }}
+          ref: ${{ needs.bump.outputs.commit || needs.plan.outputs.head }}
           # no credentials in the checkout: otok gives git the token itself, and two Authorization headers are refused
           persist-credentials: false
 
-      - uses: ./.github/actions/install-otok
+      # the action comes from main: otok-recipes holds the recipes alone
+      - uses: actions/checkout@v7
+        with:
+          path: main
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - uses: ./main/.github/actions/install-otok
         with:
           cache: ${{ matrix.target }}
 
@@ -209,7 +261,7 @@ jobs:
         shell: bash
         run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
 
-      # a recipe published already (a run again) is skipped by otok
+      # a recipe published already is skipped by otok
       - name: Publish numetron ${{ needs.plan.outputs.version }} (${{ matrix.target }})
         shell: bash
         env:

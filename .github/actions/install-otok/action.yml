@@ -81,6 +81,8 @@ runs:
       run: |
         set -eu
         brew tap otok-dev/tap > /dev/null
+        # newer Homebrew loads formulae of other taps only once trusted
+        if brew commands --quiet | grep -qx trust; then brew trust --tap otok-dev/tap; fi
         info=$(brew info --json=v2 otok-dev/tap/otok)
         echo "version=$(jq -r '.formulae[0].versions.stable' <<< "$info")" >> "$GITHUB_OUTPUT"
         echo "deps=$(jq -r '.formulae[0].dependencies | join(" ")' <<< "$info")" >> "$GITHUB_OUTPUT"

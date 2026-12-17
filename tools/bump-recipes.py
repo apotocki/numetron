@@ -3,27 +3,33 @@
 # (c) Alexander Pototskiy
 # Licensed under the MIT License. See LICENSE file for details.
 
-# Moves the otok recipes of numetron (recipe/<target>/recipe.toml) to a new commit of this repository, for
-# .github/workflows/publish.yml.
+# The next published otok recipes of numetron, for .github/workflows/publish.yml. The recipes are edited in recipe/ of
+# main; the published ones, with their [recipe] version and revision and [source] commit, are kept on the branch
+# otok-recipes, which the index's entries name.
 #
-# The version: VERSION at the repository's root holds MAJOR.MINOR; the recipes' [recipe] version is MAJOR.MINOR.PATCH.
-# When the recipes' MAJOR.MINOR is VERSION's, PATCH is raised by one; when VERSION changed, the new version is
-# VERSION.0. The revision is 1 with every new version (a revision is a recipe changed for the same code; raise it by
-# hand for that and publish with workflow_dispatch).
+#   bump-recipes.py next --published DIR --recipes DIR --version-file FILE --commit SHA --out DIR
 #
-#   bump-recipes.py plan  --recipes DIR --version-file FILE --commit SHA
-#       prints version=<new version> and bump=true|false (also into $GITHUB_OUTPUT when set); bump=false when every
-#       recipe is at SHA already (a workflow run again): version is then the recipes' own
-#   bump-recipes.py apply --recipes DIR --version VERSION --commit SHA
-#       writes [recipe] version, revision = 1 and [source] commit into every DIR/*/recipe.toml
+# --published: the recipes as last published (recipe/ of otok-recipes); --recipes: those of main at SHA, the commit
+# pushed; --out: where the next recipes are written, every directory of --recipes with its fields set.
 #
-# The recipes are edited as text: the lines `version = "…"` and `revision = N` of [recipe], `commit = "…"` of [source];
-# everything else, comments included, is kept as it is.
+# A new version when the library changed since the published commit (LIBRARY_PATHS below, compared with git) or when
+# VERSION changed: VERSION holds MAJOR.MINOR; unchanged, the published PATCH is raised by one, changed, the version is
+# VERSION.0; every recipe at SHA with revision 1. Otherwise a new revision of each recipe that changed (any of its
+# files, its recipe.toml compared without the three fields), at the published version and commit; the others as they
+# were published.
+#
+# Prints, and appends to $GITHUB_OUTPUT when set: version, commit (the source commit of the recipes), bump (true when
+# anything changed), release (true for a new version: the commit is tagged v<version>), message (for the commit).
 import argparse
 import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
+
+# what numetron's recipes build and ship: the sources and headers, the license files
+LIBRARY_PATHS = ['include', 'src', 'LICENSE', 'THIRD_PARTY_LICENSES.md']
 
 SECTION = re.compile(r'^\s*\[([^\[\]]+)\]\s*(#.*)?$')
 FIELDS = {
@@ -41,18 +47,15 @@ def fail(message):
     sys.exit(1)
 
 
-def recipe_files(recipes):
-    files = sorted(Path(recipes).glob('*/recipe.toml'))
-    if not files:
-        fail(f"no */recipe.toml in '{recipes}'")
-    return files
+def recipes_in(directory):
+    """The recipe directories under `directory` by name: those with a recipe.toml."""
+    return {p.parent.name: p.parent for p in sorted(Path(directory).glob('*/recipe.toml'))}
 
 
-def read_fields(path):
-    """The fields of FIELDS in the file, each found exactly once."""
+def read_fields(path, text):
     found = {}
     section = None
-    for line in path.read_text(encoding='utf-8').splitlines():
+    for line in text.splitlines():
         if m := SECTION.match(line):
             section = m.group(1).strip()
             continue
@@ -67,8 +70,9 @@ def read_fields(path):
     return found
 
 
-def write_fields(path, values):
-    text = path.read_text(encoding='utf-8')
+def with_fields(text, version, revision, commit):
+    values = {('recipe', 'version'): f'"{version}"', ('recipe', 'revision'): str(revision),
+              ('source', 'commit'): f'"{commit}"'}
     newline = '\r\n' if '\r\n' in text else '\n'
     lines = text.split(newline)
     section = None
@@ -78,10 +82,30 @@ def write_fields(path, values):
             continue
         for (sec, key), pattern in FIELDS.items():
             if sec == section and (m := pattern.match(line)):
-                value = values[(sec, key)]
-                quoted = value if key == 'revision' else f'"{value}"'
-                lines[i] = f'{m.group(1)}{quoted}{m.group(3)}'
-    path.write_text(newline.join(lines), encoding='utf-8', newline='')
+                lines[i] = f'{m.group(1)}{values[(sec, key)]}{m.group(3)}'
+    return newline.join(lines)
+
+
+def files_of(directory):
+    """The files of a recipe directory, relative path -> bytes, recipe.toml aside."""
+    root = Path(directory)
+    return {p.relative_to(root).as_posix(): p.read_bytes()
+            for p in sorted(root.rglob('*')) if p.is_file() and p.relative_to(root).as_posix() != 'recipe.toml'}
+
+
+def version_key(version):
+    return tuple(int(x) for x in SEMVER.match(version).groups())
+
+
+def library_changed(since, commit):
+    """Whether LIBRARY_PATHS differ between the commits; true when `since` is not an ancestor of `commit`."""
+    ancestor = subprocess.run(['git', 'merge-base', '--is-ancestor', since, commit], capture_output=True)
+    if ancestor.returncode != 0:
+        return True
+    diff = subprocess.run(['git', 'diff', '--quiet', since, commit, '--', *LIBRARY_PATHS])
+    if diff.returncode not in (0, 1):
+        fail(f'git diff {since} {commit} failed')
+    return diff.returncode == 1
 
 
 def output(**values):
@@ -92,67 +116,89 @@ def output(**values):
             f.write(text)
 
 
-def plan(args):
+def next_recipes(args):
+    if not SHA.match(args.commit):
+        fail(f"'{args.commit}' is not a full commit hash")
     base = Path(args.version_file).read_text(encoding='utf-8').strip()
     b = BASE.match(base)
     if not b:
         fail(f"{args.version_file} holds '{base}', not MAJOR.MINOR")
     base_key = (int(b.group(1)), int(b.group(2)))
 
-    versions = {}
-    commits = set()
-    for path in recipe_files(args.recipes):
-        fields = read_fields(path)
-        version = fields[('recipe', 'version')]
-        if not SEMVER.match(version):
-            fail(f"{path}: version '{version}' is not MAJOR.MINOR.PATCH")
-        versions[path] = version
-        commits.add(fields[('source', 'commit')])
+    published = {}
+    for name, directory in recipes_in(args.published).items():
+        text = (directory / 'recipe.toml').read_text(encoding='utf-8')
+        published[name] = (directory, text, read_fields(directory / 'recipe.toml', text))
+    if not published:
+        fail(f"no published recipes in '{args.published}'")
+    versions = {f[('recipe', 'version')] for _, _, f in published.values()}
+    commits = {f[('source', 'commit')] for _, _, f in published.values()}
+    if len(versions) != 1 or len(commits) != 1:
+        fail(f'the published recipes have more than one version or commit: {sorted(versions)}, {sorted(commits)}')
+    version, commit = versions.pop(), commits.pop()
+    if not SEMVER.match(version):
+        fail(f"the published version '{version}' is not MAJOR.MINOR.PATCH")
 
-    key = lambda v: tuple(int(x) for x in SEMVER.match(v).groups())
-    current = max(versions.values(), key=key)
-    if commits == {args.commit}:
-        if len(set(versions.values())) != 1:
-            fail('the recipes are at ' + args.commit + ' with different versions: ' +
-                 ', '.join(f'{p.parent.name} {v}' for p, v in versions.items()))
-        output(version=current, bump='false')
-        return
+    current = recipes_in(args.recipes)
+    if not current:
+        fail(f"no recipes in '{args.recipes}'")
+    texts = {}
+    for name, directory in current.items():
+        texts[name] = (directory / 'recipe.toml').read_text(encoding='utf-8')
+        read_fields(directory / 'recipe.toml', texts[name])
 
-    major, minor, patch = key(current)
-    if base_key == (major, minor):
-        new = f'{major}.{minor}.{patch + 1}'
-    elif base_key > (major, minor):
-        new = f'{base_key[0]}.{base_key[1]}.0'
+    major, minor, patch = version_key(version)
+    if base_key < (major, minor):
+        fail(f"{args.version_file} holds {base}, older than the published version {version}")
+    changed_library = library_changed(commit, args.commit)
+    if changed_library or base_key != (major, minor):
+        new = f'{major}.{minor}.{patch + 1}' if base_key == (major, minor) else f'{base_key[0]}.{base_key[1]}.0'
+        revisions = {name: 1 for name in current}
+        why = 'the library changed' if changed_library else f'VERSION {base}'
+        result = dict(version=new, commit=args.commit, bump='true', release='true',
+                      message=f'numetron {new}: recipes at {args.commit[:12]} ({why})')
     else:
-        fail(f'{args.version_file} holds {base}, older than the recipes\' version {current}')
-    output(version=new, bump='true')
+        revisions = {}
+        revised = []
+        for name, directory in current.items():
+            if name in published:
+                p_dir, p_text, p_fields = published[name]
+                p_revision = int(p_fields[('recipe', 'revision')])
+                same = (with_fields(texts[name], version, p_revision, commit) == p_text
+                        and files_of(directory) == files_of(p_dir))
+                revisions[name] = p_revision if same else p_revision + 1
+            else:
+                same = False
+                revisions[name] = 1
+            if not same:
+                revised.append(f'{name} r{revisions[name]}')
+        removed = sorted(set(published) - set(current))
+        bump = bool(revised or removed)
+        what = ', '.join(revised + [f'{name} removed' for name in removed]) or 'nothing'
+        result = dict(version=version, commit=commit, bump='true' if bump else 'false', release='false',
+                      message=f'numetron {version}: recipes revised ({what})')
 
-
-def apply(args):
-    if not SEMVER.match(args.version):
-        fail(f"'{args.version}' is not MAJOR.MINOR.PATCH")
-    values = {('recipe', 'version'): args.version, ('recipe', 'revision'): '1', ('source', 'commit'): args.commit}
-    for path in recipe_files(args.recipes):
-        read_fields(path)   # each field there exactly once
-        write_fields(path, values)
-        print(f'{path}: {args.version}-r1 at {args.commit}')
+    out = Path(args.out)
+    if out.exists():
+        shutil.rmtree(out)
+    for name, directory in current.items():
+        shutil.copytree(directory, out / name)
+        text = with_fields(texts[name], result['version'], revisions[name], result['commit'])
+        (out / name / 'recipe.toml').write_bytes(text.encode('utf-8'))
+    output(**result)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Moves the otok recipes of numetron to a new commit.')
+    parser = argparse.ArgumentParser(description='The next published otok recipes of numetron.')
     sub = parser.add_subparsers(dest='command', required=True)
-    p = sub.add_parser('plan')
-    p.add_argument('--recipes', required=True)
-    p.add_argument('--version-file', required=True)
-    p.add_argument('--commit', required=True)
-    a = sub.add_parser('apply')
-    a.add_argument('--recipes', required=True)
-    a.add_argument('--version', required=True)
-    a.add_argument('--commit', required=True)
+    n = sub.add_parser('next')
+    n.add_argument('--published', required=True)
+    n.add_argument('--recipes', required=True)
+    n.add_argument('--version-file', required=True)
+    n.add_argument('--commit', required=True)
+    n.add_argument('--out', required=True)
     args = parser.parse_args()
-    if not SHA.match(args.commit):
-        fail(f"'{args.commit}' is not a full commit hash")
-    plan(args) if args.command == 'plan' else apply(args)
+    next_recipes(args)
 
 
 if __name__ == '__main__':
