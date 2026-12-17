@@ -71,10 +71,32 @@ jobs:
               otok-${{ runner.os }}-
 
       # a failed build keeps its whole work directory in failed/ (OTOK_KEEP_BUILD_DIRS), for the files uploaded below
+      # otok's shared build cache (otok's config.md 2.3) at OTOK_CACHE_URL with the token OTOK_CACHE_WRITE_TOKEN, secrets of
+      # the repository; the token reads and writes: read on pull requests, pushed to otherwise, in parts of 64M (Cloudflare,
+      # in front of it, refuses bodies above 100 MB); none without them (a pull request of a fork gets no secrets)
       - name: Install Dependencies
         env:
           OTOK_KEEP_BUILD_DIRS: 1
+          OTOK_BUILD_CACHE_TOKEN: ${{ secrets.OTOK_CACHE_WRITE_TOKEN }}
+          OTOK_BUILD_CACHE: ${{ secrets.OTOK_CACHE_WRITE_TOKEN && secrets.OTOK_CACHE_URL || '' }}
+          OTOK_BUILD_CACHE_PUSH: ${{ github.event_name != 'pull_request' && secrets.OTOK_CACHE_WRITE_TOKEN && secrets.OTOK_CACHE_URL || '' }}
+          OTOK_BUILD_CACHE_PART_SIZE: 64M
         run: otok install --locked --progress plain
+
+      # install pushes only the slices it builds: those actions/cache restored above (Boost, ICU, ...) and the inputs
+      # downloaded in earlier runs reach the shared build cache here, each when the store does not have it yet. Not on
+      # pull requests, and never a failure of the tests: the cache is an optimization.
+      - name: Push to otok's shared build cache
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          OTOK_BUILD_CACHE_TOKEN: ${{ secrets.OTOK_CACHE_WRITE_TOKEN }}
+          OTOK_BUILD_CACHE: ${{ secrets.OTOK_CACHE_WRITE_TOKEN && secrets.OTOK_CACHE_URL || '' }}
+          OTOK_BUILD_CACHE_PUSH: ${{ secrets.OTOK_CACHE_WRITE_TOKEN && secrets.OTOK_CACHE_URL || '' }}
+          OTOK_BUILD_CACHE_PART_SIZE: 64M
+        run: |
+          if (-not $env:OTOK_BUILD_CACHE_PUSH) { "no OTOK_CACHE_URL or OTOK_CACHE_WRITE_TOKEN: nothing pushed"; exit 0 }
+          otok cache push
 
       # the whole logs of failed builds (otok prints only their end) and what the sandbox refused
       - name: Upload logs of failed builds
