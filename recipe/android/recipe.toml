@@ -7,13 +7,19 @@ api = 1
 library = "numetron"
 name = "numetron"
 version = "0.1.3"
-revision = 1
+revision = 2
 # numetron is MIT; Dragonbox (include/numetron/external/dragonbox.h) is BSL-1.0 as numetron's THIRD_PARTY_LICENSES.md
 license = "MIT AND BSL-1.0"
 license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
 description = "numetron: compile-time and runtime arbitrary-precision integers and decimals (C++23), with x86-64 assembly kernels on Windows and Linux."
 keywords = ["bignum", "arbitrary-precision", "integer", "decimal"]
 linkage = ["static"]
+# its copies in several dynamic libraries of one program do not disturb each other (otok-toml.md 5): what it keeps is
+# computed once and the same in every copy (the NTT tables, the kernels chosen for the CPU), its scratch memory is per
+# thread and per operation, and its numbers are allocated by the caller's allocator. Only the thresholds a program may
+# tune at run time (set_karatsuba_threshold, ...) are per copy: a setting reaches the copy it is called in, which
+# changes speed, never results
+independent-copies = true
 cxx-standard = ">= 23"
 
 # The recipe lives in numetron's own repository (recipe/android/), so the commit it builds is an earlier one of the same
