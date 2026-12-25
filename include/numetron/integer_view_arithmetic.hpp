@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <tuple>
 #include <vector>
 //#include <iterator>
 
@@ -184,10 +186,79 @@ requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_
     return result;
 }
 
+// The bitwise operations treat a negative integer as its two's complement, sign-extended without end (as the operators
+// of the signed machine types do): -1 & 255 == 255, -1 ^ 0 == -1, ~x == -x - 1.
+namespace detail {
+
+// The limbs of the two's complement of a sign-magnitude integer, the least significant first.
+template <std::unsigned_integral LimbT>
+class twos_complement_reader
+{
+    LimbT h_;
+    std::span<const LimbT> ls_;
+    size_t index_ = 0;
+    bool negative_;
+    bool carry_;
+
+public:
+    // v must outlive the reader: the limbs of a small value are inside of the view
+    explicit twos_complement_reader(basic_integer_view<LimbT> const& v) noexcept
+        : negative_{ v.sgn() < 0 }, carry_{ negative_ }
+    {
+        std::tie(h_, ls_) = v.limbs();
+    }
+
+    LimbT next() noexcept
+    {
+        LimbT limb = index_ < ls_.size() ? ls_[index_] : (index_ == ls_.size() ? h_ : LimbT{ 0 });
+        ++index_;
+        if (!negative_) return limb;
+        limb = static_cast<LimbT>(~limb + LimbT{ carry_ });
+        carry_ = carry_ && !limb;
+        return limb;
+    }
+};
+
+// l op r, for operands of any signs
+template <std::unsigned_integral LimbT, typename OpT, typename AllocatorT>
+[[nodiscard]] auto bitwise_twos_complement(basic_integer_view<LimbT> l, basic_integer_view<LimbT> r, OpT const& op, AllocatorT& alloc)
+{
+    using limb_t = std::remove_cv_t<LimbT>;
+    constexpr limb_t ones = (std::numeric_limits<limb_t>::max)();
+
+    // one limb above the full ones: it holds the extended signs, or the most significant bit of a result like -2^64
+    size_t const sz = (std::max)(l.limbs().second.size(), r.limbs().second.size()) + 1;
+    std::tuple<limb_t*, size_t, size_t, int> result{ std::allocator_traits<AllocatorT>::allocate(alloc, sz), sz, sz, 1 };
+
+    bool const negative = !!op(l.sgn() < 0 ? ones : limb_t{ 0 }, r.sgn() < 0 ? ones : limb_t{ 0 });
+    if (negative) get<3>(result) = -1;
+
+    twos_complement_reader<LimbT> lr{ l }, rr{ r };
+    bool carry = negative;
+    for (limb_t* rb = get<0>(result), * re = rb + sz; rb != re; ++rb) {
+        limb_t limb = op(lr.next(), rr.next());
+        if (negative) { // back to the magnitude
+            limb = static_cast<limb_t>(~limb + limb_t{ carry });
+            carry = carry && !limb;
+        }
+        *rb = limb;
+    }
+    while (get<1>(result) && !*(get<0>(result) + get<1>(result) - 1)) {
+        --get<1>(result);
+    }
+    return result;
+}
+
+} // namespace detail
+
 template <std::unsigned_integral LimbT, typename AllocatorT>
 requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_t<AllocatorT>>::value_type>)
 [[nodiscard]] auto binand(basic_integer_view<LimbT> l, basic_integer_view<LimbT> r, AllocatorT&& alloc)
 {
+    if (l.sgn() < 0 || r.sgn() < 0) {
+        return detail::bitwise_twos_complement(l, r, [](LimbT a, LimbT b) -> LimbT { return a & b; }, alloc);
+    }
+
     using limb_t = std::remove_cv_t<LimbT>;
     using alloc_traits_t = std::allocator_traits<std::remove_cvref_t<AllocatorT>>;
     std::tuple<limb_t*, size_t, size_t, int> result;
@@ -224,6 +295,10 @@ template <std::unsigned_integral LimbT, typename AllocatorT>
 requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_t<AllocatorT>>::value_type>)
 [[nodiscard]] auto binor(basic_integer_view<LimbT> l, basic_integer_view<LimbT> r, AllocatorT&& alloc)
 {
+    if (l.sgn() < 0 || r.sgn() < 0) {
+        return detail::bitwise_twos_complement(l, r, [](LimbT a, LimbT b) -> LimbT { return a | b; }, alloc);
+    }
+
     using limb_t = std::remove_cv_t<LimbT>;
     using alloc_traits_t = std::allocator_traits<std::remove_cvref_t<AllocatorT>>;
     std::tuple<limb_t*, size_t, size_t, int> result;
@@ -251,6 +326,10 @@ template <std::unsigned_integral LimbT, typename AllocatorT>
 requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_t<AllocatorT>>::value_type>)
 [[nodiscard]] auto binxor(basic_integer_view<LimbT> l, basic_integer_view<LimbT> r, AllocatorT&& alloc)
 {
+    if (l.sgn() < 0 || r.sgn() < 0) {
+        return detail::bitwise_twos_complement(l, r, [](LimbT a, LimbT b) -> LimbT { return a ^ b; }, alloc);
+    }
+
     using limb_t = std::remove_cv_t<LimbT>;
     using alloc_traits_t = std::allocator_traits<std::remove_cvref_t<AllocatorT>>;
     std::tuple<limb_t*, size_t, size_t, int> result;
@@ -278,31 +357,8 @@ template <std::unsigned_integral LimbT, typename AllocatorT>
 requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_t<AllocatorT>>::value_type>)
 [[nodiscard]] auto binnot(basic_integer_view<LimbT> l, AllocatorT&& alloc)
 {
-    using limb_t = std::remove_cv_t<LimbT>;
-    using alloc_traits_t = std::allocator_traits<std::remove_cvref_t<AllocatorT>>;
-    std::tuple<limb_t*, size_t, size_t, int> result;
-
-    auto [hl, lls] = l.limbs();
-    size_t margsz = lls.size() + !!hl;
-    get<3>(result) = -l.sgn();
-    get<1>(result) = get<2>(result) = margsz;
-    if (!margsz) [[unlikely]] {
-        get<0>(result) = nullptr;
-        return result;
-    }
-    get<0>(result) = alloc_traits_t::allocate(alloc, margsz);
-    LimbT const* lb = lls.data(), * le = lb + lls.size();
-    LimbT* rb = get<0>(result);
-    for (;lb != le; ++lb, ++rb) {
-        *rb = ~*lb;
-    }
-    if (hl) {
-        *rb = ~hl;
-    }
-    while (get<1>(result) && !*(get<0>(result) + get<1>(result) - 1)) {
-        --get<1>(result);
-    }
-    return result;
+    // ~l == l ^ -1
+    return detail::bitwise_twos_complement(l, basic_integer_view<LimbT>{ -1 }, [](LimbT a, LimbT b) -> LimbT { return a ^ b; }, alloc);
 }
 
 template <std::unsigned_integral LimbT, std::unsigned_integral NT, typename AllocatorT>
@@ -339,9 +395,10 @@ requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_
     return result;
 }
 
-template <std::unsigned_integral LimbT, typename AllocatorT>
+// floor(l / 2^n): an arithmetic shift, it rounds towards the negative infinity (-1 >> 1 == -1, -5 >> 1 == -3)
+template <std::unsigned_integral LimbT, std::unsigned_integral NT, typename AllocatorT>
 requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_t<AllocatorT>>::value_type>)
-[[nodiscard]] auto shift_right(basic_integer_view<LimbT> l, unsigned int n, AllocatorT&& alloc)
+[[nodiscard]] auto shift_right(basic_integer_view<LimbT> l, NT n, AllocatorT&& alloc)
 {
     using alloc_traits_t = std::allocator_traits<std::remove_cvref_t<AllocatorT>>;
     std::tuple<LimbT*, size_t, size_t, int> result;
@@ -353,6 +410,12 @@ requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_
     size_t limb_cnt = 1 + ls.size();
 
     if (rsz >= limb_cnt) {
+        if (l.sgn() < 0) { // -1
+            get<0>(result) = alloc_traits_t::allocate(alloc, 1);
+            get<1>(result) = get<2>(result) = 1;
+            *get<0>(result) = 1;
+            return result;
+        }
         get<0>(result) = nullptr;
         get<1>(result) = get<2>(result) = 0;
         return result;
@@ -362,7 +425,15 @@ requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_
     get<0>(result) = alloc_traits_t::allocate(alloc, get<2>(result));
 
     unsigned int shift = n & (std::numeric_limits<LimbT>::digits - 1);
-    
+
+    // the magnitude of a negative value is rounded up if nonzero bits are shifted out
+    bool round_up = false;
+    if (l.sgn() < 0) {
+        LimbT const partial = rsz < ls.size() ? ls[rsz] : h;
+        round_up = std::ranges::any_of(ls.first(rsz), [](LimbT limb) { return !!limb; })
+            || !!(partial & static_cast<LimbT>((LimbT{ 1 } << shift) - 1));
+    }
+
     if (ls.size() >= rsz) {
         auto ls_sp = ls.subspan(rsz);
         LimbT* rlast = get<0>(result) + get<2>(result) - 1;
@@ -376,7 +447,10 @@ requires(std::is_same_v<LimbT, typename std::allocator_traits<std::remove_cvref_
         assert(get<2>(result) == 1);
         *get<0>(result) = h >> shift;
     }
-    
+    if (round_up) { // the most significant limb is never all ones, so the carry stays inside
+        for (LimbT* rb = get<0>(result); !++*rb; ++rb);
+    }
+
     while (get<1>(result) && !*(get<0>(result) + get<1>(result) - 1)) {
         --get<1>(result);
     }

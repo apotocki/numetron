@@ -143,6 +143,9 @@
     <ClCompile Include="..\tests\modular_test.cpp">
       <Filter>tests</Filter>
     </ClCompile>
+    <ClCompile Include="..\tests\bitwise_test.cpp">
+      <Filter>tests</Filter>
+    </ClCompile>
     <ClCompile Include="..\tests\assign_mul_test.cpp">
       <Filter>tests</Filter>
     </ClCompile>

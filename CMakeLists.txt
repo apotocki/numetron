@@ -45,6 +45,7 @@ set (NUMETRON_TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/mul_shapes_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/udiv_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/modular_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/bitwise_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/assign_mul_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests.cpp
 )

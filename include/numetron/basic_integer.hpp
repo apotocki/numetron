@@ -1038,6 +1038,11 @@ public:
     inline basic_integer& operator|= (basic_integer const& r) { *this = *this | r; return *this; }
 
     template <std::integral TermT>
+    inline basic_integer& operator^= (TermT r) { *this = *this ^ r; return *this; }
+    inline basic_integer& operator^= (basic_integer_view<LimbT> r) { *this = *this ^ r; return *this; }
+    inline basic_integer& operator^= (basic_integer const& r) { *this = *this ^ r; return *this; }
+
+    template <std::integral TermT>
     inline basic_integer& operator&= (TermT r) { *this = *this & r; return *this; }
     inline basic_integer& operator&= (basic_integer_view<LimbT> r) { *this = *this & r; return *this; }
     inline basic_integer& operator&= (basic_integer const& r) { *this = *this & r; return *this; }
@@ -1644,6 +1649,35 @@ template <std::unsigned_integral LimbT, size_t LN, typename AllocatorLT, std::in
 inline basic_integer<LimbT, LN, AllocatorLT> operator| (TermT l, basic_integer<LimbT, LN, AllocatorLT> const& r)
 {
     return basic_integer<LimbT, 1 + sizeof(TermT) / sizeof(LimbT), AllocatorLT>{ l } | r;
+}
+
+// #################### operator ^
+template <std::unsigned_integral LimbT, size_t LN, typename AllocatorLT>
+inline basic_integer<LimbT, LN, AllocatorLT> operator^ (basic_integer<LimbT, LN, AllocatorLT> const& l, basic_integer_view<LimbT> rv)
+{
+    return l.build_new([lv = (basic_integer_view<LimbT>)l, rv](auto& ih) { ih.init(binxor(lv, rv, ih.inplace_allocator())); });
+}
+
+template <std::unsigned_integral LimbT, size_t LN, size_t RN, typename AllocatorLT, typename AllocatorRT>
+inline basic_integer<LimbT, LN, AllocatorLT> operator^ (basic_integer<LimbT, LN, AllocatorLT> const& l, basic_integer<LimbT, RN, AllocatorRT> const& r)
+{
+    return l ^ (basic_integer_view<LimbT>)r;
+}
+
+template <std::unsigned_integral LimbT, size_t LN, typename AllocatorLT, std::unsigned_integral TermT>
+inline basic_integer<LimbT, LN, AllocatorLT> operator^ (basic_integer<LimbT, LN, AllocatorLT> const& l, TermT r)
+{
+    if constexpr (sizeof(TermT) <= sizeof(LimbT)) {
+        return l ^ basic_integer_view<LimbT>{ r };
+    } else {
+        return l ^ basic_integer<LimbT, 1 + sizeof(TermT) / sizeof(LimbT), AllocatorLT>{ r };
+    }
+}
+
+template <std::unsigned_integral LimbT, size_t LN, typename AllocatorLT, std::integral TermT>
+inline basic_integer<LimbT, LN, AllocatorLT> operator^ (TermT l, basic_integer<LimbT, LN, AllocatorLT> const& r)
+{
+    return basic_integer<LimbT, 1 + sizeof(TermT) / sizeof(LimbT), AllocatorLT>{ l } ^ r;
 }
 
 // #################### operator &
