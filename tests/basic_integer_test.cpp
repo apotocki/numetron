@@ -299,6 +299,17 @@ void basic_integer_test0()
     CHECK_EQUAL(bint_t{ "18446744073709551620" } - bint_t{ "18446744073709551617" }, 3);
     CHECK_EQUAL(bint_t{ "0x5000000000000000000000000000000007" } - bint_t{ "0x5000000000000000000000000000000009" }, -2);
     CHECK_EQUAL(bint_t{ "0x50000000000000000100000000000000000" } - bint_t{ "0x50000000000000000000000000000000001" }, bint_t{ "0xfffffffffffffffff" }); // 2^68 - 1: two limbs left of three
+
+    // leading zeros of a base that is a power of 2 leave no zero limbs at the top
+    for (auto [str, expected, size] : { std::tuple{ "0x00000000000000000000000000000000000000FF"sv, "255"sv, size_t{ 1 } },
+                                        std::tuple{ "0x0000000000000000000000000000000000000000"sv, "0"sv, size_t{ 1 } },
+                                        std::tuple{ "0x000000000000000000010000000000000000"sv, "18446744073709551616"sv, size_t{ 2 } },
+                                        std::tuple{ "01000000000000000000000"sv, "9223372036854775808"sv, size_t{ 1 } } }) { // octal: 66 bits by the digits
+        bint_t value{ str }, reference{ expected };
+        CHECK_EQUAL(value, reference);
+        CHECK_EQUAL(((basic_integer_view<uint64_t>)value).size(), size);
+        CHECK_EQUAL(hash_value(value), hash_value(reference));
+    }
 }
 
 //void mp_mul_test()

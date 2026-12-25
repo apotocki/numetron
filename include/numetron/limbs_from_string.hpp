@@ -177,6 +177,8 @@ to_limbs(std::basic_string_view<CharT> & str, unsigned int base, int sign, Alloc
                 }
             }
             assert(!boffset);
+            // the limbs were counted by the digits: leading zeros may have left zero limbs at the top
+            while (std::get<1>(result) > 1 && !std::get<0>(result)[std::get<1>(result) - 1]) --std::get<1>(result);
         } else {
             //size_t digits_per_limb = (size_t)(std::log((std::numeric_limits<LimbT>::max)()) / std::log((double)base));
             size_t digits_per_limb = (size_t)(double(limb_bit_count) / std::log2((double)base));
