@@ -8,7 +8,7 @@
 api = 1
 library = "numetron"
 name = "numetron"
-version = "0.1.4"
+version = "0.1.5"
 revision = 1
 # numetron is MIT; Dragonbox (include/numetron/external/dragonbox.h) is BSL-1.0 as numetron's THIRD_PARTY_LICENSES.md
 license = "MIT AND BSL-1.0"
@@ -29,7 +29,7 @@ cxx-standard = ">= 23"
 # .github/workflows writes the published recipes with them to the branch otok-recipes (tools/bump-recipes.py).
 [source]
 git = "https://github.com/apotocki/numetron"
-commit = "50fd48195add6bd0a6541f0350dd60284571f8f1"
+commit = "01494ad2b5492640bb99b5d370d5ea885bbf13d0"
 
 [platforms]
 supported = ["windows"]
